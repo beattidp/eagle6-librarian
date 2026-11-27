@@ -1,0 +1,15 @@
+test1/
+tests/fixtures/user-provided/
+
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.agents/mcp_config.json
+.ruff_cache/
+
+# Temporary library & script artifacts
+*.lbr.bak
+*.l#1
+*.l#2
+*.scr.tmp

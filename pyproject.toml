@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "eagle6-librarian"
+version = "0.1.0"
+description = "Standalone library management, auditing, and part/land-pattern authoring toolkit for CadSoft EAGLE v6.6.0 (.lbr)."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+mcp = ["mcp>=1.0"]
+
+[project.scripts]
+eagle6-librarian = "eagle6_librarian.cli:main"
+eagle6-librarian-mcp = "eagle6_librarian.mcp_server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
