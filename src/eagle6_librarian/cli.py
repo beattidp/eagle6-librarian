@@ -32,6 +32,15 @@ from eagle6_librarian.jobs import (
     PartJobRequest,
     PartSpec,
 )
+from eagle6_librarian.kicad_import import import_kicad_mod, import_kicad_sym
+from eagle6_librarian.lbr_writer import write_staged_lbr
+from eagle6_librarian.lib_ops import (
+    NormalizeConfig,
+    diff_libraries,
+    extract_libraries,
+    merge_libraries,
+    normalize_library,
+)
 from eagle6_librarian.models import Library
 from eagle6_librarian.part_builder import (
     execute_part_job,
@@ -328,6 +337,67 @@ def _build_parser() -> argparse.ArgumentParser:
     pkg_cmd.add_argument("--preview", type=Path, default=None, help="Optional destination .svg preview path.")
     pkg_cmd.add_argument("--overwrite", action="store_true", help="Overwrite existing .scr/.svg output files.")
     pkg_cmd.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON summary.")
+
+    # -- extract subcommand --------------------------------------------------
+    ext_cmd = subparsers.add_parser(
+        "extract",
+        help="Harvest standalone staged .lbr file(s) from a .sch, .brd, or .lbr source.",
+    )
+    ext_cmd.add_argument("source", type=Path, help="Source .sch, .brd, or .lbr file.")
+    ext_cmd.add_argument("-o", "--output-dir", required=True, type=Path, help="Isolated output directory.")
+    ext_cmd.add_argument("--library", action="append", dest="libraries", default=None, help="Library name(s) to extract.")
+    ext_cmd.add_argument("--deviceset", action="append", dest="devicesets", default=None, help="Deviceset(s) to extract.")
+    ext_cmd.add_argument("--overwrite", action="store_true", help="Overwrite existing staged .lbr files.")
+    ext_cmd.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON summary.")
+
+    # -- merge subcommand ----------------------------------------------------
+    merge_cmd = subparsers.add_parser(
+        "merge",
+        help="Merge or cherry-pick devicesets/packages/symbols from donor into base (staged output).",
+    )
+    merge_cmd.add_argument("base", type=Path, help="Base .lbr file (read-only).")
+    merge_cmd.add_argument("donor", type=Path, help="Donor .lbr/.sch/.brd file (read-only).")
+    merge_cmd.add_argument("-o", "--output", required=True, type=Path, help="Staged destination .lbr or .scr path.")
+    merge_cmd.add_argument("--donor-library", type=str, default=None, help="Donor library name if donor has multiple.")
+    merge_cmd.add_argument("--deviceset", action="append", dest="devicesets", default=None, help="Cherry-pick deviceset(s).")
+    merge_cmd.add_argument("--package", action="append", dest="packages", default=None, help="Cherry-pick package(s).")
+    merge_cmd.add_argument("--symbol", action="append", dest="symbols", default=None, help="Cherry-pick symbol(s).")
+    merge_cmd.add_argument("--on-conflict", choices=("skip", "rename", "replace"), default="skip")
+    merge_cmd.add_argument("--overwrite", action="store_true", help="Overwrite destination if it exists.")
+    merge_cmd.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON summary.")
+
+    # -- diff subcommand -----------------------------------------------------
+    diff_cmd = subparsers.add_parser(
+        "diff",
+        help="Compare two EAGLE libraries (e.g. embedded project .sch vs master .lbr) for drift.",
+    )
+    diff_cmd.add_argument("left", type=Path, help="Left .lbr/.sch/.brd file.")
+    diff_cmd.add_argument("right", type=Path, help="Right .lbr/.sch/.brd file.")
+    diff_cmd.add_argument("--left-library", type=str, default=None, help="Library name in left document.")
+    diff_cmd.add_argument("--right-library", type=str, default=None, help="Library name in right document.")
+    diff_cmd.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON diff report.")
+
+    # -- normalize subcommand ------------------------------------------------
+    norm_cmd = subparsers.add_parser(
+        "normalize",
+        help="Normalize house-style silkscreen width, vector text, and missing courtyards (.scr or staged .lbr).",
+    )
+    norm_cmd.add_argument("source", type=Path, help="Source .lbr file (read-only).")
+    norm_cmd.add_argument("-o", "--output", required=True, type=Path, help="Destination .scr or staged .lbr path.")
+    norm_cmd.add_argument("--overwrite", action="store_true", help="Overwrite destination if it exists.")
+    norm_cmd.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON summary.")
+
+    # -- import-kicad subcommand ---------------------------------------------
+    kc_cmd = subparsers.add_parser(
+        "import-kicad",
+        help="Import a KiCad .kicad_mod footprint or .kicad_sym symbol library into EAGLE v6 .scr or staged .lbr.",
+    )
+    kc_cmd.add_argument("source", type=Path, help="Path to .kicad_mod or .kicad_sym file.")
+    kc_cmd.add_argument("-o", "--output", required=True, type=Path, help="Destination .scr or staged .lbr path.")
+    kc_cmd.add_argument("--name", type=str, default=None, help="Override imported package name (for .kicad_mod).")
+    kc_cmd.add_argument("--preview", type=Path, default=None, help="Optional SVG preview path (for .kicad_mod).")
+    kc_cmd.add_argument("--overwrite", action="store_true", help="Overwrite destination if it exists.")
+    kc_cmd.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON summary.")
 
     return parser
 
@@ -728,6 +798,137 @@ def _run_gen_package(args: argparse.Namespace) -> int:
     return 0
 
 
+def _select_library(path: Path, lib_name: Optional[str]) -> Library:
+    doc = parse_eagle_file(path)
+    if not doc.libraries:
+        raise ValueError(f"No libraries found in '{path}'.")
+    if lib_name:
+        if lib_name not in doc.libraries:
+            raise ValueError(
+                f"Library '{lib_name}' not found in '{path}'. Available: {sorted(doc.libraries.keys())}"
+            )
+        return doc.libraries[lib_name]
+    if len(doc.libraries) == 1:
+        return next(iter(doc.libraries.values()))
+    raise ValueError(
+        f"Multiple libraries in '{path}' ({sorted(doc.libraries.keys())}); specify library name."
+    )
+
+
+def _run_extract(args: argparse.Namespace) -> int:
+    result = extract_libraries(
+        args.source,
+        args.output_dir,
+        library_names=args.libraries,
+        devicesets=args.devicesets,
+        overwrite=args.overwrite,
+    )
+    if args.as_json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(f"Extracted {len(result['extracted'])} library file(s) from {result['source_path']}:")
+        for item in result["extracted"]:
+            print(
+                f"  - {item['library']} -> {item['path']} "
+                f"({item['devicesets']} devicesets, {item['packages']} packages, {item['symbols']} symbols)"
+            )
+    return 0
+
+
+def _run_merge(args: argparse.Namespace) -> int:
+    base_lib = _select_library(args.base, None)
+    donor_lib = _select_library(args.donor, args.donor_library)
+    merged, actions = merge_libraries(
+        base_lib,
+        donor_lib,
+        devicesets=args.devicesets,
+        packages=args.packages,
+        symbols=args.symbols,
+        on_conflict=args.on_conflict,
+    )
+    dest: Path
+    if args.output.suffix.lower() == ".lbr":
+        dest = write_staged_lbr(merged, args.output, overwrite=args.overwrite)
+    else:
+        dest = write_script(emit_library_script(merged), args.output, overwrite=args.overwrite)
+
+    if args.as_json:
+        print(json.dumps({"output": str(dest), "actions": actions}, indent=2))
+    else:
+        print(f"Merged into {dest} ({len(actions)} action(s))")
+    return 0
+
+
+def _run_diff(args: argparse.Namespace) -> int:
+    left_lib = _select_library(args.left, args.left_library)
+    right_lib = _select_library(args.right, args.right_library)
+    diff = diff_libraries(left_lib, right_lib)
+    if args.as_json:
+        print(json.dumps(diff.to_dict(), indent=2))
+    else:
+        print(diff.format_text())
+    return 1 if diff.has_changes else 0
+
+
+def _run_normalize(args: argparse.Namespace) -> int:
+    src_lib = _select_library(args.source, None)
+    norm_lib, changes = normalize_library(src_lib, config=NormalizeConfig())
+    if args.output.suffix.lower() == ".lbr":
+        dest = write_staged_lbr(norm_lib, args.output, overwrite=args.overwrite)
+    else:
+        dest = write_script(emit_library_script(norm_lib), args.output, overwrite=args.overwrite)
+    if args.as_json:
+        print(json.dumps({"output": str(dest), "change_count": len(changes), "changes": changes}, indent=2))
+    else:
+        print(f"Normalized '{src_lib.name}' -> {dest} ({len(changes)} change(s))")
+        for c in changes:
+            print(f"  - {c}")
+    return 0
+
+
+def _run_import_kicad(args: argparse.Namespace) -> int:
+    src = Path(args.source).expanduser().resolve()
+    suffix = src.suffix.lower()
+    lib = Library(name=src.stem)
+    svg_path: Optional[Path] = None
+
+    if suffix == ".kicad_mod":
+        pkg = import_kicad_mod(src, package_name=args.name)
+        lib.packages[pkg.name] = pkg
+        if args.preview is not None:
+            svg_path = write_svg(render_package_svg(pkg), args.preview, overwrite=args.overwrite)
+    elif suffix == ".kicad_sym":
+        for sym in import_kicad_sym(src):
+            lib.symbols[sym.name] = sym
+    else:
+        raise ValueError(f"Unsupported KiCad file extension '{suffix}' (expected .kicad_mod or .kicad_sym).")
+
+    if args.output.suffix.lower() == ".lbr":
+        dest = write_staged_lbr(lib, args.output, overwrite=args.overwrite)
+    else:
+        dest = write_script(emit_library_script(lib), args.output, overwrite=args.overwrite)
+
+    if args.as_json:
+        print(
+            json.dumps(
+                {
+                    "source": str(src),
+                    "output": str(dest),
+                    "packages": sorted(lib.packages.keys()),
+                    "symbols": sorted(lib.symbols.keys()),
+                    "svg_preview": str(svg_path) if svg_path else None,
+                },
+                indent=2,
+            )
+        )
+    else:
+        print(
+            f"Imported KiCad '{src.name}' -> {dest} "
+            f"({len(lib.packages)} package(s), {len(lib.symbols)} symbol(s))"
+        )
+    return 0
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Entry point for the ``eagle6-librarian`` CLI."""
     parser = _build_parser()
@@ -748,6 +949,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return _run_gen_package(args)
         if args.command == "gen-part":
             return _run_gen_part(args)
+        if args.command == "extract":
+            return _run_extract(args)
+        if args.command == "merge":
+            return _run_merge(args)
+        if args.command == "diff":
+            return _run_diff(args)
+        if args.command == "normalize":
+            return _run_normalize(args)
+        if args.command == "import-kicad":
+            return _run_import_kicad(args)
     except (
         FileNotFoundError,
         LegacyBinaryEagleError,
