@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "eagle6-librarian": {
+      "command": "eagle6-librarian-mcp"
+    }
+  }
+}

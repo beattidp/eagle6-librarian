@@ -4,19 +4,20 @@ Standalone library management, auditing, and part/land-pattern authoring toolkit
 
 `eagle6-librarian` helps create, validate, normalize, and manage schematic symbols, IPC-7351B land patterns (packages), and multi-variant devicesets—emitting **human-reviewable EAGLE `.scr` scripts** (and isolated staged `.lbr` files) rather than silently mutating production libraries on disk.
 
-It is designed as a decoupled sibling to [eagle6-mcp](https://github.com/beattidp/eagle6-mcp#readme) (inspection, ERC/DRC, rendering, staged script validation), [eagle6-placer](https://github.com/beattidp/eagle6-placer#readme) (component auto-placement), and [eagle6-freerouting](https://github.com/beattidp/eagle6-freerouting#readme) (autorouting), with zero code coupling between repositories.
+It is designed as a decoupled sibling to `eagle6-capture` (schematic capture & part requests), [eagle6-mcp](https://github.com/beattidp/eagle6-mcp#readme) (inspection, ERC/DRC, rendering, staged script validation), [eagle6-placer](https://github.com/beattidp/eagle6-placer#readme) (component auto-placement), and [eagle6-freerouting](https://github.com/beattidp/eagle6-freerouting#readme) (autorouting), with zero code coupling between repositories.
 
-> **Status:** Initial repository scaffold & architectural design (`v0.1.0-dev`). See [`doc/specification.md`](doc/specification.md) and [`doc/plans/2026-11-26_eagle6-librarian-roadmap.md`](doc/plans/2026-11-26_eagle6-librarian-roadmap.md) for the planned milestones.
+> **Status:** `v0.1.0` — All 5 roadmap milestones implemented and verified (60/60 tests passing). See the **[User Manual](doc/user-manual.md)**, [`doc/specification.md`](doc/specification.md), and [`doc/plans/2026-11-26_eagle6-librarian-roadmap.md`](doc/plans/2026-11-26_eagle6-librarian-roadmap.md).
 
 ---
 
-## Planned Capabilities
-- **Read-Only `.lbr` Parser & Library Auditor (`audit`):** Detects off-grid schematic pins, silkscreen-over-pad collisions, missing `tKeepout` courtyards, missing `>NAME`/`>VALUE` placeholders, unconnected pins/pads, and orphaned symbols/packages.
-- **Parametric IPC-7351B Land Pattern Generator (`gen-package`):** Generates compliant SMD/THT footprints (chip passives, SOIC/TSSOP, QFP, QFN/DFN with thermal pad & paste segmentation, SOT, BGA, THT headers/DIPs) with accurate `tKeepout` courtyards and zero-overlap silkscreen.
-- **Datasheet-to-Symbol & Multi-Variant Deviceset Authoring (`gen-part`):** Converts structured YAML/JSON/CSV pinout specs into `0.1"`-grid schematic symbols (including multi-gate ICs), multi-package variants, and BOM attribute sets (`MFG`, `MPN`, `VALUE`, vendor SKUs).
+## Capabilities
+- **Read-Only `.lbr` Parser & Library Auditor (`audit`):** Detects off-grid schematic pins, silkscreen-over-pad collisions, missing `tKeepout` courtyards, missing `>NAME`/`>VALUE` placeholders, unconnected pins/pads, bad THT annular rings, and orphaned symbols/packages.
+- **Local Library Search, Recommendation & Part Authoring Jobs (`search`, `recommend`, `job`):** Audit-health-ranked local `.lbr` catalog search plus persistent on-demand Part Authoring Jobs for decoupled `eagle6-capture` integration.
+- **Parametric IPC-7351B Land Pattern Generator (`gen-package`):** Generates compliant SMD/THT footprints (chip passives, SOIC/TSSOP, QFP, QFN/DFN with thermal pad & segmented paste mask, SOT, THT headers/DIPs) with accurate `tKeepout` courtyards, pad-clear silkscreen, and zero-dependency SVG previews.
+- **Datasheet-to-Symbol & Multi-Variant Deviceset Authoring (`gen-part`):** Converts declarative JSON/CSV pinout specs into `0.1"`-grid schematic symbols (including multi-gate ICs), multi-package variants, BOM attributes (`MFG`, `MPN`, `PACKAGE`, `DATASHEET`), reviewable `.scr` scripts, and isolated staged `.lbr` files.
 - **Library Management & Harvesting (`extract`, `merge`, `diff`, `normalize`):** Harvests embedded `<libraries>` from `.sch`/`.brd` files, cherry-picks devicesets across libraries with collision detection, checks project-vs-master library drift, and enforces house-style formatting.
-- **External Importers:** Translates KiCad (`.kicad_mod` / `.kicad_sym`) and vendor footprint/symbol files into clean EAGLE v6.6.0 `.scr` / `.lbr` output.
-- **Pure-Python SVG Visual Preview & MCP Server:** Zero-dependency footprint/symbol dimension previews plus a decoupled `eagle6-librarian-mcp` server and Antigravity plugin bundle.
+- **External KiCad Importer (`import-kicad`):** Translates KiCad `.kicad_mod` (with Y-down → Y-up conversion) and `.kicad_sym` files into clean EAGLE v6.6.0 `.scr` / `.lbr` output.
+- **Decoupled MCP Server & Antigravity Plugin (`eagle6-librarian-mcp`, `plugin/`):** Exposes 15 structured JSON-returning MCP tools plus a portable Antigravity plugin bundle.
 
 ---
 

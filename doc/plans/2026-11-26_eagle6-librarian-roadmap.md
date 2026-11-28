@@ -1,7 +1,7 @@
 # `eagle6-librarian` Phased Roadmap & Milestone 1 Plan
 
 **Date:** 2026-11-26 (updated 2026-11-28)  
-**Status:** Active — Phases 1–4 Complete (`v0.1.0-m1`..`m3` + Phase 4 ready to tag), Phase 5 Next
+**Status:** Complete — All Roadmap Phases (1–5) Implemented
 
 ## Milestone Overview
 
@@ -11,8 +11,8 @@
 | **Phase 2a** ✅ | Local Library Search/Index & Part Authoring Job Schema (`v0.1.0-m2a`) | Audit-aware `.lbr` catalog index (`catalog.py`: `search`, `recommend` with `suggest_create_job`) + contract-first Part Authoring Job manifest schema & JSON store (`jobs.py`: `job create/list/status/attach-spec`) for decoupled `eagle6-capture` integration. |
 | **Phase 2b** ✅ | Parametric IPC-7351B Land Pattern Generator + SVG Preview (`v0.1.0-m2b`) | Parametric package generators (Chip, SOIC/TSSOP, QFP, QFN/DFN with thermal pad & paste segmentation, SOT, THT headers/DIP) consuming `PackageVariantSpec` + zero-dependency SVG dimension preview (`svg_preview.py`). |
 | **Phase 3** ✅ | Datasheet-to-Symbol & Multi-Variant Deviceset Authoring (`v0.1.0-m3`) | Declarative `PartSpec`/JSON/CSV pinout-to-symbol builder (strict `0.1"` grid, multi-gate support) + multi-variant deviceset/technology/attribute assembly (`gen-part`) + isolated staged `.lbr` writer (`lbr_writer.py`) + job execution runner (`job run`). |
-| **Phase 4** ✅ | Library Management & External Importers | `extract` (harvest embedded `.sch`/`.brd` libraries), `merge`/`cherry-pick`, `diff` (project-vs-master drift), `normalize` (house-style), and KiCad `.kicad_mod`/`.kicad_sym` importer. |
-| **Phase 5** | Decoupled MCP Server & Antigravity Plugin | `eagle6-librarian-mcp` server exposing audit, search/recommend, part-creation jobs, generation, extraction, diff, and import tools + portable Antigravity plugin bundle (`plugin/`, using existing `plugin/assets/logo.svg`). |
+| **Phase 4** ✅ | Library Management & External Importers (`v0.1.0-m4`) | `extract` (harvest embedded `.sch`/`.brd` libraries), `merge`/`cherry-pick`, `diff` (project-vs-master drift), `normalize` (house-style), and KiCad `.kicad_mod`/`.kicad_sym` importer. |
+| **Phase 5** ✅ | Decoupled MCP Server & Antigravity Plugin | `eagle6-librarian-mcp` server exposing 15 structured MCP tools (`mcp_server.py`) + portable Antigravity plugin bundle (`plugin/`, using existing `plugin/assets/logo.svg`). |
 
 ## Proposed Milestone 1 Breakdown
 1. **Synthetic Fixtures (`tests/fixtures/`):**

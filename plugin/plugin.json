@@ -1,0 +1,14 @@
+{
+  "name": "eagle6-librarian",
+  "displayName": "EAGLE v6 Library Manager & Part Author",
+  "version": "0.1.0",
+  "description": "Audit, search/recommend, author (IPC-7351B footprints + 0.1\"-grid multi-gate symbols + multi-variant devicesets), normalize, extract, diff, and import KiCad parts for CadSoft EAGLE v6.6.0 (.lbr), with on-demand Part Authoring Jobs for eagle6-capture.",
+  "logo": "assets/logo.svg",
+  "repository": "https://github.com/beattidp/eagle6-librarian",
+  "suggestedPrompts": [
+    "Audit this EAGLE .lbr file for silkscreen-over-pad violations, missing courtyards, and off-grid symbol pins",
+    "Search my local EAGLE libraries for a vetted 8-pin SOIC op-amp and create a Part Authoring Job if none pass audit",
+    "Generate an IPC-7351B QFN-24 footprint with segmented thermal paste, SVG preview, and EAGLE .scr script",
+    "Import this KiCad .kicad_mod footprint into an EAGLE v6 .scr script and verify it with eagle6-mcp"
+  ]
+}
