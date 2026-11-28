@@ -4,6 +4,18 @@ from __future__ import annotations
 
 from eagle6_librarian.auditor import AuditConfig, AuditFinding, AuditReport, LibraryAuditor, Severity
 from eagle6_librarian.catalog import CatalogEntry, LibraryCatalog, SearchQuery, SearchResult, VariantEntry
+from eagle6_librarian.ipc7351 import (
+    CHIP_PRESETS_MM,
+    DensityLevel,
+    generate_chip,
+    generate_dip,
+    generate_header,
+    generate_package_from_variant,
+    generate_qfn,
+    generate_qfp,
+    generate_soic,
+    generate_sot,
+)
 from eagle6_librarian.jobs import (
     DatasheetSource,
     JobArtifact,
@@ -37,15 +49,18 @@ from eagle6_librarian.scr_writer import (
     emit_symbol_script,
     write_script,
 )
+from eagle6_librarian.svg_preview import render_package_svg, render_symbol_svg, write_svg
 
 __all__ = [
     "__version__",
+    "CHIP_PRESETS_MM",
     "INCH_GRID_MM",
     "AuditConfig",
     "AuditFinding",
     "AuditReport",
     "CatalogEntry",
     "DatasheetSource",
+    "DensityLevel",
     "Deviceset",
     "EagleDocument",
     "EagleParseError",
@@ -73,8 +88,19 @@ __all__ = [
     "emit_library_script",
     "emit_package_script",
     "emit_symbol_script",
+    "generate_chip",
+    "generate_dip",
+    "generate_header",
+    "generate_package_from_variant",
+    "generate_qfn",
+    "generate_qfp",
+    "generate_soic",
+    "generate_sot",
     "parse_eagle_file",
+    "render_package_svg",
+    "render_symbol_svg",
     "write_script",
+    "write_svg",
 ]
 
 __version__ = "0.1.0"

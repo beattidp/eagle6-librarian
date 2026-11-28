@@ -16,18 +16,30 @@ from typing import Optional, Sequence
 from eagle6_librarian import __version__
 from eagle6_librarian.auditor import AuditConfig, LibraryAuditor
 from eagle6_librarian.catalog import LibraryCatalog, SearchQuery
+from eagle6_librarian.ipc7351 import (
+    CHIP_PRESETS_MM,
+    generate_chip,
+    generate_dip,
+    generate_header,
+    generate_qfn,
+    generate_qfp,
+    generate_soic,
+    generate_sot,
+)
 from eagle6_librarian.jobs import (
     JobStatus,
     JobStore,
     PartJobRequest,
     PartSpec,
 )
+from eagle6_librarian.models import Library
 from eagle6_librarian.parser import (
     EagleParseError,
     LegacyBinaryEagleError,
     parse_eagle_file,
 )
-from eagle6_librarian.scr_writer import emit_library_script, write_script
+from eagle6_librarian.scr_writer import emit_library_script, emit_package_script, write_script
+from eagle6_librarian.svg_preview import render_package_svg, write_svg
 
 DEFAULT_JOBS_DIR = Path(".eagle6-librarian") / "jobs"
 
@@ -252,6 +264,44 @@ def _build_parser() -> argparse.ArgumentParser:
     job_attach.add_argument("--note", type=str, default="", help="Optional transition note.")
     job_attach.add_argument("--jobs-dir", type=Path, default=DEFAULT_JOBS_DIR, help="Job manifest store directory.")
     job_attach.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
+    # -- gen-package subcommand ----------------------------------------------
+    pkg_cmd = subparsers.add_parser(
+        "gen-package",
+        help="Generate an IPC-7351B / IPC-2222 EAGLE v6 package .scr script and optional SVG preview.",
+    )
+    pkg_cmd.add_argument(
+        "--family",
+        required=True,
+        choices=("chip", "soic", "tssop", "qfp", "qfn", "dfn", "sot", "dip", "header"),
+        help="Footprint family to synthesize.",
+    )
+    pkg_cmd.add_argument("--name", required=True, type=str, help="EAGLE package name (e.g. R0805, SOIC8).")
+    pkg_cmd.add_argument(
+        "--preset",
+        choices=sorted(CHIP_PRESETS_MM.keys()),
+        default=None,
+        help="Standard imperial chip preset (for --family chip).",
+    )
+    pkg_cmd.add_argument("--pins", type=int, default=None, help="Total pin count (or pins per row for header).")
+    pkg_cmd.add_argument("--rows", type=int, default=1, help="Number of rows (1 or 2, for --family header).")
+    pkg_cmd.add_argument("--pitch", type=float, default=None, help="Pin pitch in mm.")
+    pkg_cmd.add_argument("--span", type=float, default=None, help="Lead-tip-to-lead-tip span in mm.")
+    pkg_cmd.add_argument("--body-w", type=float, default=None, help="Component body width in mm.")
+    pkg_cmd.add_argument("--body-l", type=float, default=None, help="Component body length in mm.")
+    pkg_cmd.add_argument("--term-l", type=float, default=None, help="Chip termination length in mm.")
+    pkg_cmd.add_argument("--lead-w", type=float, default=None, help="Lead width in mm.")
+    pkg_cmd.add_argument("--lead-l", type=float, default=None, help="Lead length in mm.")
+    pkg_cmd.add_argument("--ep-w", type=float, default=0.0, help="Exposed thermal pad width in mm (QFN/DFN).")
+    pkg_cmd.add_argument("--ep-l", type=float, default=0.0, help="Exposed thermal pad length in mm (QFN/DFN).")
+    pkg_cmd.add_argument("--row-spacing", type=float, default=7.62, help="DIP row-to-row spacing in mm.")
+    pkg_cmd.add_argument("--drill", type=float, default=None, help="THT drill diameter in mm.")
+    pkg_cmd.add_argument("--density", choices=("M", "N", "L"), default="N", help="IPC-7351B density level.")
+    pkg_cmd.add_argument("--hand-solder", action="store_true", help="Extend toe fillets for hand soldering.")
+    pkg_cmd.add_argument("-o", "--output", type=Path, default=None, help="Destination .scr file path.")
+    pkg_cmd.add_argument("--preview", type=Path, default=None, help="Optional destination .svg preview path.")
+    pkg_cmd.add_argument("--overwrite", action="store_true", help="Overwrite existing .scr/.svg output files.")
+    pkg_cmd.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON summary.")
 
     return parser
 
@@ -478,6 +528,141 @@ def _run_job(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_gen_package(args: argparse.Namespace) -> int:
+    fam = args.family
+    if fam == "chip":
+        pkg = generate_chip(
+            args.name,
+            body_l=args.body_l,
+            body_w=args.body_w,
+            term_l=args.term_l,
+            preset=args.preset,
+            density=args.density,
+            hand_solder=args.hand_solder,
+        )
+    elif fam in ("soic", "tssop"):
+        if args.pins is None or args.pitch is None or args.span is None or args.body_w is None or args.body_l is None:
+            raise ValueError(f"--family {fam} requires --pins, --pitch, --span, --body-w, and --body-l.")
+        pkg = generate_soic(
+            args.name,
+            pin_count=args.pins,
+            pitch=args.pitch,
+            span=args.span,
+            body_w=args.body_w,
+            body_l=args.body_l,
+            lead_w=args.lead_w if args.lead_w is not None else 0.42,
+            lead_l=args.lead_l if args.lead_l is not None else 0.70,
+            density=args.density,
+            hand_solder=args.hand_solder,
+        )
+    elif fam == "qfp":
+        if args.pins is None or args.pitch is None or args.span is None or args.body_w is None:
+            raise ValueError("--family qfp requires --pins, --pitch, --span, and --body-w.")
+        pkg = generate_qfp(
+            args.name,
+            pin_count=args.pins,
+            pitch=args.pitch,
+            span_x=args.span,
+            body_w=args.body_w,
+            body_l=args.body_l,
+            lead_w=args.lead_w if args.lead_w is not None else 0.22,
+            lead_l=args.lead_l if args.lead_l is not None else 0.60,
+            density=args.density,
+            hand_solder=args.hand_solder,
+        )
+    elif fam in ("qfn", "dfn"):
+        if args.pins is None or args.pitch is None or args.body_w is None:
+            raise ValueError(f"--family {fam} requires --pins, --pitch, and --body-w.")
+        pkg = generate_qfn(
+            args.name,
+            pin_count=args.pins,
+            pitch=args.pitch,
+            body_w=args.body_w,
+            body_l=args.body_l,
+            lead_w=args.lead_w if args.lead_w is not None else 0.25,
+            lead_l=args.lead_l if args.lead_l is not None else 0.40,
+            ep_w=args.ep_w,
+            ep_l=args.ep_l,
+            dual_row=(fam == "dfn"),
+            density=args.density,
+        )
+    elif fam == "sot":
+        pkg = generate_sot(
+            args.name,
+            pin_count=args.pins if args.pins is not None else 3,
+            pitch=args.pitch if args.pitch is not None else 0.95,
+            span=args.span if args.span is not None else 2.40,
+            body_w=args.body_w if args.body_w is not None else 1.30,
+            body_l=args.body_l if args.body_l is not None else 2.90,
+            lead_w=args.lead_w if args.lead_w is not None else 0.40,
+            lead_l=args.lead_l if args.lead_l is not None else 0.50,
+            density=args.density,
+            hand_solder=args.hand_solder,
+        )
+    elif fam == "dip":
+        if args.pins is None:
+            raise ValueError("--family dip requires --pins.")
+        pkg = generate_dip(
+            args.name,
+            pin_count=args.pins,
+            pitch=args.pitch if args.pitch is not None else 2.54,
+            row_spacing=args.row_spacing,
+            drill=args.drill if args.drill is not None else 0.80,
+            density=args.density,
+        )
+    else:  # header
+        if args.pins is None:
+            raise ValueError("--family header requires --pins (pins per row).")
+        pkg = generate_header(
+            args.name,
+            pins_per_row=args.pins,
+            rows=args.rows,
+            pitch=args.pitch if args.pitch is not None else 2.54,
+            drill=args.drill if args.drill is not None else 1.00,
+            density=args.density,
+        )
+
+    # Self-audit the generated package immediately.
+    audit_findings = LibraryAuditor(AuditConfig(require_vector_font=True)).audit_library(
+        Library(name="generated", packages={pkg.name: pkg}), check_hygiene=False
+    )
+
+    script = emit_package_script(pkg)
+    scr_path: Optional[Path] = None
+    svg_path: Optional[Path] = None
+
+    if args.output is not None:
+        scr_path = write_script(script, args.output, overwrite=args.overwrite)
+    if args.preview is not None:
+        svg_path = write_svg(render_package_svg(pkg), args.preview, overwrite=args.overwrite)
+
+    if args.as_json:
+        print(
+            json.dumps(
+                {
+                    "package": pkg.name,
+                    "family": fam,
+                    "smd_count": len(pkg.smds),
+                    "pad_count": len(pkg.pads),
+                    "audit_findings": len(audit_findings),
+                    "scr_path": str(scr_path) if scr_path else None,
+                    "svg_path": str(svg_path) if svg_path else None,
+                },
+                indent=2,
+            )
+        )
+    elif scr_path is not None:
+        print(
+            f"Generated package '{pkg.name}' ({len(pkg.smds)} SMDs, {len(pkg.pads)} THT pads, "
+            f"{len(audit_findings)} audit findings) -> {scr_path}"
+        )
+        if svg_path is not None:
+            print(f"Wrote SVG preview -> {svg_path}")
+    else:
+        sys.stdout.write(script)
+    return 0
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Entry point for the ``eagle6-librarian`` CLI."""
     parser = _build_parser()
@@ -494,6 +679,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return _run_search_or_recommend(args, recommend=True)
         if args.command == "job":
             return _run_job(args)
+        if args.command == "gen-package":
+            return _run_gen_package(args)
     except (
         FileNotFoundError,
         LegacyBinaryEagleError,
