@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE eagle SYSTEM "eagle.dtd">
+<eagle version="6.6.0">
+<drawing>
+<layers>
+<layer number="1" name="Top" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="16" name="Bottom" color="1" fill="1" visible="yes" active="yes"/>
+<layer number="17" name="Pads" color="2" fill="1" visible="yes" active="yes"/>
+<layer number="21" name="tPlace" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="25" name="tNames" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="27" name="tValues" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="39" name="tKeepout" color="4" fill="11" visible="yes" active="yes"/>
+<layer number="51" name="tDocu" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="94" name="Symbols" color="4" fill="1" visible="yes" active="yes"/>
+<layer number="95" name="Names" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="96" name="Values" color="7" fill="1" visible="yes" active="yes"/>
+</layers>
+<library>
+<description>Synthetic flawed library for auditor regression testing</description>
+<packages>
+<package name="BAD_PKG">
+<description>Package with silkscreen-over-pad, missing courtyard/docu/value, zero-width silk, bad annular ring, duplicate pad</description>
+<smd name="1" x="-1.0" y="0" dx="1.0" dy="1.2" layer="1"/>
+<smd name="2" x="1.0" y="0" dx="1.0" dy="1.2" layer="1"/>
+<pad name="3" x="0" y="-2.54" drill="1.0" diameter="1.1"/>
+<pad name="3" x="2.54" y="-2.54" drill="0.8" diameter="1.6"/>
+<!-- Silkscreen wire directly crossing SMD pad 1 and pad 2 -->
+<wire x1="-1.5" y1="0" x2="1.5" y2="0" width="0.15" layer="21"/>
+<!-- Zero-width silkscreen wire -->
+<wire x1="-1.0" y1="2.0" x2="1.0" y2="2.0" width="0" layer="21"/>
+<!-- Name with low ratio, missing >VALUE, missing tKeepout (39), missing tDocu (51) -->
+<text x="-1.0" y="2.5" size="0.8128" layer="25" ratio="4">&gt;NAME</text>
+</package>
+<package name="ORPHAN_PKG">
+<description>Unused package to trigger HYG-002</description>
+<smd name="1" x="0" y="0" dx="1.0" dy="1.0" layer="1"/>
+<wire x1="-0.8" y1="0.8" x2="0.8" y2="0.8" width="0.05" layer="39"/>
+<wire x1="-0.5" y1="0.5" x2="0.5" y2="0.5" width="0.127" layer="51"/>
+<text x="0" y="1.2" size="0.8" layer="25" font="vector" ratio="10">&gt;NAME</text>
+<text x="0" y="-1.2" size="0.8" layer="27" font="vector" ratio="10">&gt;VALUE</text>
+</package>
+</packages>
+<symbols>
+<symbol name="BAD_SYM">
+<wire x1="-5.08" y1="5.08" x2="5.08" y2="5.08" width="0.254" layer="94"/>
+<!-- Off-grid pin (not a multiple of 2.54 mm) -->
+<pin name="IN" x="-5.0" y="1.27" length="short" direction="in"/>
+<!-- Duplicate pin name 'IN' -->
+<pin name="IN" x="-5.08" y="-2.54" length="short" direction="in"/>
+<!-- On-grid valid pin that will be left unconnected in deviceset -->
+<pin name="OUT" x="5.08" y="0" length="short" direction="out" rot="R180"/>
+<!-- Missing >NAME (95) and >VALUE (96) -->
+</symbol>
+<symbol name="ORPHAN_SYM">
+<pin name="P1" x="0" y="0" length="short" direction="pas"/>
+<text x="0" y="2.54" size="1.778" layer="95">&gt;NAME</text>
+<text x="0" y="-2.54" size="1.778" layer="96">&gt;VALUE</text>
+</symbol>
+</symbols>
+<devicesets>
+<deviceset name="BAD_DEV" prefix="">
+<gates>
+<gate name="G$1" symbol="BAD_SYM" x="0" y="0"/>
+</gates>
+<devices>
+<device name="" package="BAD_PKG">
+<connects>
+<!-- Connects 'IN' to pad '1', leaves 'OUT' dangling, and connects a bogus pin to a bogus pad -->
+<connect gate="G$1" pin="IN" pad="1"/>
+<connect gate="G$1" pin="GHOST_PIN" pad="99"/>
+</connects>
+<technologies>
+<technology name=""/>
+</technologies>
+</device>
+</devices>
+</deviceset>
+</devicesets>
+</library>
+</drawing>
+</eagle>
