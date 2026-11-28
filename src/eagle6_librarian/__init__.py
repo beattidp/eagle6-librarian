@@ -27,6 +27,7 @@ from eagle6_librarian.jobs import (
     PartSpec,
     PinSpec,
 )
+from eagle6_librarian.lbr_writer import serialize_library_xml, write_staged_lbr
 from eagle6_librarian.models import (
     INCH_GRID_MM,
     Deviceset,
@@ -35,6 +36,13 @@ from eagle6_librarian.models import (
     Library,
     Package,
     Symbol,
+)
+from eagle6_librarian.part_builder import (
+    build_library_from_part_spec,
+    build_symbol_for_gate,
+    execute_part_job,
+    load_pins_from_csv,
+    materialize_part_spec,
 )
 from eagle6_librarian.parser import (
     EagleParseError,
@@ -84,10 +92,13 @@ __all__ = [
     "Severity",
     "Symbol",
     "VariantEntry",
+    "build_library_from_part_spec",
+    "build_symbol_for_gate",
     "emit_deviceset_script",
     "emit_library_script",
     "emit_package_script",
     "emit_symbol_script",
+    "execute_part_job",
     "generate_chip",
     "generate_dip",
     "generate_header",
@@ -96,10 +107,14 @@ __all__ = [
     "generate_qfp",
     "generate_soic",
     "generate_sot",
+    "load_pins_from_csv",
+    "materialize_part_spec",
     "parse_eagle_file",
     "render_package_svg",
     "render_symbol_svg",
+    "serialize_library_xml",
     "write_script",
+    "write_staged_lbr",
     "write_svg",
 ]
 

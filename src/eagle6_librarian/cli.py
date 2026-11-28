@@ -33,6 +33,10 @@ from eagle6_librarian.jobs import (
     PartSpec,
 )
 from eagle6_librarian.models import Library
+from eagle6_librarian.part_builder import (
+    execute_part_job,
+    materialize_part_spec,
+)
 from eagle6_librarian.parser import (
     EagleParseError,
     LegacyBinaryEagleError,
@@ -264,6 +268,28 @@ def _build_parser() -> argparse.ArgumentParser:
     job_attach.add_argument("--note", type=str, default="", help="Optional transition note.")
     job_attach.add_argument("--jobs-dir", type=Path, default=DEFAULT_JOBS_DIR, help="Job manifest store directory.")
     job_attach.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
+    job_run = job_sub.add_parser(
+        "run",
+        help="Execute a spec_ready Part Authoring Job (synthesizes .scr, staged .lbr, SVGs, and audit report).",
+    )
+    job_run.add_argument("job_id", type=str, help="Job identifier.")
+    job_run.add_argument("-o", "--output-dir", required=True, type=Path, help="Isolated staging output directory.")
+    job_run.add_argument("--hand-solder", action="store_true", help="Extend toe fillets for hand soldering.")
+    job_run.add_argument("--overwrite", action="store_true", help="Overwrite existing staged outputs.")
+    job_run.add_argument("--jobs-dir", type=Path, default=DEFAULT_JOBS_DIR, help="Job manifest store directory.")
+    job_run.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
+    # -- gen-part subcommand -------------------------------------------------
+    part_cmd = subparsers.add_parser(
+        "gen-part",
+        help="Synthesize a multi-gate symbol, IPC-7351B packages, and multi-variant deviceset from a PartSpec JSON.",
+    )
+    part_cmd.add_argument("spec_path", type=Path, help="Path to declarative PartSpec JSON file.")
+    part_cmd.add_argument("-o", "--output-dir", required=True, type=Path, help="Isolated staging output directory.")
+    part_cmd.add_argument("--hand-solder", action="store_true", help="Extend toe fillets for hand soldering.")
+    part_cmd.add_argument("--overwrite", action="store_true", help="Overwrite existing staged outputs.")
+    part_cmd.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON summary.")
 
     # -- gen-package subcommand ----------------------------------------------
     pkg_cmd = subparsers.add_parser(
@@ -525,7 +551,46 @@ def _run_job(args: argparse.Namespace) -> int:
             )
         return 0
 
+    if args.job_action == "run":
+        job = execute_part_job(
+            store,
+            args.job_id,
+            args.output_dir,
+            hand_solder=args.hand_solder,
+            overwrite=args.overwrite,
+        )
+        if args.as_json:
+            print(json.dumps(job.to_dict(), indent=2))
+        else:
+            print(f"Job {job.job_id} -> [{job.status.value}] ({len(job.artifacts)} artifact(s))")
+            for a in job.artifacts:
+                print(f"  - [{a.kind}] {a.path}")
+        return 0 if job.status is JobStatus.READY_FOR_REVIEW else 1
+
     return 0
+
+
+def _run_gen_part(args: argparse.Namespace) -> int:
+    spec_data = json.loads(Path(args.spec_path).read_text(encoding="utf-8"))
+    spec = PartSpec.from_dict(spec_data)
+    result = materialize_part_spec(
+        spec,
+        args.output_dir,
+        hand_solder=args.hand_solder,
+        overwrite=args.overwrite,
+    )
+    if args.as_json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(
+            f"Generated part '{result['deviceset']}' "
+            f"({len(result['symbols'])} symbol(s), {len(result['packages'])} package(s), "
+            f"audit_passed={result['audit_passed']})"
+        )
+        print(f"  .scr:  {result['scr_path']}")
+        print(f"  .lbr:  {result['staged_lbr_path']}")
+        print(f"  audit: {result['audit_report_path']}")
+    return 0 if result["audit_passed"] else 1
 
 
 def _run_gen_package(args: argparse.Namespace) -> int:
@@ -681,6 +746,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return _run_job(args)
         if args.command == "gen-package":
             return _run_gen_package(args)
+        if args.command == "gen-part":
+            return _run_gen_part(args)
     except (
         FileNotFoundError,
         LegacyBinaryEagleError,
