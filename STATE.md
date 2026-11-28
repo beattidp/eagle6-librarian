@@ -1,27 +1,29 @@
 # Session State — `eagle6-librarian`
 
 ## Current Goal
-Proceed to **Milestone 2** of `eagle6-librarian`: Parametric IPC-7351B land pattern generator (`gen-package`) and pure-Python SVG visual preview (`svg_preview.py`).
+Begin **Milestone 2b** of `eagle6-librarian`: Parametric IPC-7351B land pattern generator (`ipc7351.py`, consuming `PackageVariantSpec` from `jobs.py`) and pure-Python SVG visual preview (`svg_preview.py`).
 
 ## Completed Recently
-- **Milestone 1 Complete:**
-  - Created synthetic EAGLE v6.6.0 fixtures in `tests/fixtures/` (`clean_basic.lbr`, `flawed_audit.lbr`, `embedded_sample.sch`).
-  - Implemented `src/eagle6_librarian/models.py`, `parser.py`, `auditor.py`, `scr_writer.py`, and `cli.py` (`audit` and `emit-scr`).
-  - Added comprehensive unit & regression test suite (`tests/test_parser.py`, `tests/test_auditor.py`, `tests/test_scr_writer_and_cli.py`); `pytest -v` passes 15/15 tests.
-  - Verified `tests/fixtures/clean_basic.lbr` compatibility via `eagle6-mcp`'s `inspect_library`.
-  - Documented Milestone 1 in `doc/features/01_core_parser_auditor_scr.md` and logged work in `doc/worklogs/2026-11-28_milestone1_core_auditor_scr.md`.
+- **Milestone 1 Complete & Tagged (`0167bba`, tag `v0.1.0-m1`):**
+  - Core `.lbr` data model (`models.py`), read-only `.lbr`/`.sch`/`.brd` XML parser (`parser.py`), rule-based `LibraryAuditor` (`auditor.py`), EAGLE v6 `.scr` writer (`scr_writer.py`), CLI (`audit`, `emit-scr`), and fixtures.
+- **Milestone 2a Complete (Local Library Search/Index & Part Authoring Job Schema):**
+  - Updated `doc/specification.md` and `doc/plans/2026-11-26_eagle6-librarian-roadmap.md` for decoupled `eagle6-capture` integration.
+  - Implemented `src/eagle6_librarian/catalog.py` (`LibraryCatalog`, `search`, `recommend` with audit-health ranking and `suggest_create_job`, JSON index save/load).
+  - Implemented `src/eagle6_librarian/jobs.py` (`PartAuthoringJob`, `PartJobRequest`, `PartSpec`, `PackageVariantSpec`, `PinSpec`, `DatasheetSource`, `JobArtifact`, `JobStore`).
+  - Extended `src/eagle6_librarian/cli.py` (`search`, `recommend`, `job create|list|status|attach-spec`) and `__init__.py` exports.
+  - Added `tests/test_catalog.py` and `tests/test_jobs.py`; `pytest -v` passes 23/23 tests.
+  - Documented in `doc/features/02_catalog_search_and_part_jobs.md` and `doc/worklogs/2026-11-28_milestone2a_catalog_and_jobs.md`.
 
 ## In Progress / Blockers
-- None. Ready to begin Milestone 2 (or run optional read-only audit against real `~/hdw/` libraries if desired).
+- Uncommitted Milestone 2a changes ready to commit and tag (`v0.1.0-m2a`).
 
 ## Exact Next Step
-Implement Milestone 2: IPC-7351B parametric land pattern generators (`src/eagle6_librarian/ipc7351.py` or `packages/` subpackage) starting with Chip passives, SOIC/TSSOP, QFP, QFN/DFN (with segmented thermal paste), SOT, and THT DIP/headers, paired with zero-dependency SVG preview (`svg_preview.py`) and CLI `gen-package` subcommand.
+Commit and tag Milestone 2a (`v0.1.0-m2a`), then implement Milestone 2b: `src/eagle6_librarian/ipc7351.py` (parametric IPC-7351B land pattern generators consuming `PackageVariantSpec`), `src/eagle6_librarian/svg_preview.py`, and CLI `gen-package`.
 
 ## Active Files
 - `doc/specification.md`
 - `doc/plans/2026-11-26_eagle6-librarian-roadmap.md`
-- `doc/features/01_core_parser_auditor_scr.md`
-- `src/eagle6_librarian/models.py`
-- `src/eagle6_librarian/auditor.py`
-- `src/eagle6_librarian/scr_writer.py`
+- `doc/features/02_catalog_search_and_part_jobs.md`
+- `src/eagle6_librarian/catalog.py`
+- `src/eagle6_librarian/jobs.py`
 - `src/eagle6_librarian/cli.py`

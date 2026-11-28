@@ -1,17 +1,18 @@
 # `eagle6-librarian` Phased Roadmap & Milestone 1 Plan
 
-**Date:** 2026-11-26  
-**Status:** Draft (awaiting Milestone 1 prioritization)
+**Date:** 2026-11-26 (updated 2026-11-28)  
+**Status:** Active — Phase 1 (`v0.1.0-m1`) & Phase 2a Complete, Phase 2b Next
 
 ## Milestone Overview
 
 | Phase | Milestone | Key Deliverables |
 |---|---|---|
-| **Phase 1** | Core Model, Parser, Auditor & `.scr` Emitter | Pure-Python `.lbr` data model (`models.py`), read-only `.lbr` & embedded-library XML parser (`parser.py`), `audit` linter with JSON/text reports, and verified EAGLE v6 `.scr` script emitter (`scr_writer.py`). |
-| **Phase 2** | Parametric IPC-7351B Land Pattern Generator + SVG Preview | Parametric package generators (Chip, SOIC/TSSOP, QFP, QFN/DFN with thermal pad & paste segmentation, SOT, THT headers/DIP) + zero-dependency SVG dimension preview (`svg_preview.py`). |
-| **Phase 3** | Datasheet-to-Symbol & Multi-Variant Deviceset Authoring | Declarative JSON/CSV pinout-to-symbol builder (strict `0.1"` grid, multi-gate support) + multi-variant deviceset/technology/attribute assembly (`gen-part`). |
+| **Phase 1** ✅ | Core Model, Parser, Auditor & `.scr` Emitter (`v0.1.0-m1`) | Pure-Python `.lbr` data model (`models.py`), read-only `.lbr` & embedded-library XML parser (`parser.py`), `audit` linter with JSON/text reports, and verified EAGLE v6 `.scr` script emitter (`scr_writer.py`). |
+| **Phase 2a** ✅ | Local Library Search/Index & Part Authoring Job Schema | Audit-aware `.lbr` catalog index (`catalog.py`: `search`, `recommend` with `suggest_create_job`) + contract-first Part Authoring Job manifest schema & JSON store (`jobs.py`: `job create/list/status/attach-spec`) for decoupled `eagle6-capture` integration. |
+| **Phase 2b** | Parametric IPC-7351B Land Pattern Generator + SVG Preview | Parametric package generators (Chip, SOIC/TSSOP, QFP, QFN/DFN with thermal pad & paste segmentation, SOT, THT headers/DIP) consuming `PackageVariantSpec` + zero-dependency SVG dimension preview (`svg_preview.py`). |
+| **Phase 3** | Datasheet-to-Symbol & Multi-Variant Deviceset Authoring | Declarative `PartSpec`/JSON/CSV pinout-to-symbol builder (strict `0.1"` grid, multi-gate support) + multi-variant deviceset/technology/attribute assembly (`gen-part`) + job execution runner. |
 | **Phase 4** | Library Management & External Importers | `extract` (harvest embedded `.sch`/`.brd` libraries), `merge`/`cherry-pick`, `diff` (project-vs-master drift), `normalize` (house-style), and KiCad `.kicad_mod`/`.kicad_sym` importer. |
-| **Phase 5** | Decoupled MCP Server & Antigravity Plugin | `eagle6-librarian-mcp` server exposing structured tools + portable Antigravity plugin bundle (`plugin/`, using existing `plugin/assets/logo.svg`). |
+| **Phase 5** | Decoupled MCP Server & Antigravity Plugin | `eagle6-librarian-mcp` server exposing audit, search/recommend, part-creation jobs, generation, extraction, diff, and import tools + portable Antigravity plugin bundle (`plugin/`, using existing `plugin/assets/logo.svg`). |
 
 ## Proposed Milestone 1 Breakdown
 1. **Synthetic Fixtures (`tests/fixtures/`):**
