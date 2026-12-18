@@ -41,7 +41,9 @@ from eagle6_librarian.lib_ops import (
     merge_libraries,
     normalize_library,
 )
+from eagle6_librarian.datasheet_store import DatasheetStore
 from eagle6_librarian.models import Library
+from eagle6_librarian.mouser_client import MouserClient
 from eagle6_librarian.part_builder import execute_part_job, materialize_part_spec
 from eagle6_librarian.parser import parse_eagle_file
 from eagle6_librarian.scr_writer import (
@@ -54,6 +56,16 @@ from eagle6_librarian.svg_preview import render_package_svg, write_svg
 DEFAULT_JOBS_DIR = ".eagle6-librarian/jobs"
 
 mcp = _MCPServer("eagle6-librarian")
+
+_mouser_client: Optional[MouserClient] = None
+
+
+def _get_mouser_client() -> MouserClient:
+    """Return a module-level singleton so rate limiting spans MCP calls."""
+    global _mouser_client
+    if _mouser_client is None:
+        _mouser_client = MouserClient()
+    return _mouser_client
 
 
 def _select_library(path: str, library_name: Optional[str] = None) -> Library:
@@ -410,6 +422,77 @@ def import_kicad_file(
         "packages": sorted(lib.packages.keys()),
         "symbols": sorted(lib.symbols.keys()),
         "svg_preview": svg_path,
+    }
+
+
+@mcp.tool()
+def search_mouser_parts(
+    query: str,
+    mode: str = "keyword",
+    manufacturer: Optional[str] = None,
+    in_stock_only: bool = True,
+    rohs_only: bool = False,
+    exact: bool = False,
+    limit: int = 10,
+) -> dict[str, Any]:
+    """Live, ephemeral Mouser Search API lookup (ToS-compliant: never cached or stored on disk)."""
+    client = _get_mouser_client()
+    response = client.search(
+        query,
+        mode=mode,
+        manufacturer=manufacturer,
+        in_stock_only=in_stock_only,
+        rohs_only=rohs_only,
+        exact=exact,
+        limit=limit,
+    )
+    return response.to_dict()
+
+
+@mcp.tool()
+def store_part_reference(
+    mpn: str,
+    manufacturer: str = "",
+    doc_kind: str = "datasheet",
+    url: Optional[str] = None,
+    local_path: Optional[str] = None,
+    notes: str = "",
+    store_dir: Optional[str] = None,
+) -> dict[str, Any]:
+    """Persist a manufacturer datasheet or mechanical drawing (from URL or local file) in the reference vault."""
+    has_url = bool(url and url.strip())
+    has_file = bool(local_path and local_path.strip())
+    if has_url == has_file:
+        raise ValueError("Provide exactly one of 'url' or 'local_path'.")
+    store = DatasheetStore(store_dir)
+    if has_url:
+        doc = store.store_from_url(
+            str(url), mpn=mpn, manufacturer=manufacturer, doc_kind=doc_kind, notes=notes
+        )
+    else:
+        doc = store.store_from_file(
+            str(local_path), mpn=mpn, manufacturer=manufacturer, doc_kind=doc_kind, notes=notes
+        )
+    return {
+        "document": doc.to_dict(),
+        "datasheet_source": doc.to_datasheet_source_dict(),
+    }
+
+
+@mcp.tool()
+def list_part_references(
+    mpn: Optional[str] = None,
+    manufacturer: Optional[str] = None,
+    doc_kind: Optional[str] = None,
+    store_dir: Optional[str] = None,
+) -> dict[str, Any]:
+    """List stored manufacturer datasheets and mechanical drawings from the persistent reference vault."""
+    store = DatasheetStore(store_dir)
+    docs = store.list_documents(mpn=mpn, manufacturer=manufacturer, doc_kind=doc_kind)
+    return {
+        "store_dir": str(store.root),
+        "count": len(docs),
+        "documents": [d.to_dict() for d in docs],
     }
 
 

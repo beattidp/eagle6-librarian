@@ -41,7 +41,9 @@ from eagle6_librarian.lib_ops import (
     merge_libraries,
     normalize_library,
 )
+from eagle6_librarian.datasheet_store import DatasheetStore, VALID_DOC_KINDS
 from eagle6_librarian.models import Library
+from eagle6_librarian.mouser_client import MouserClient, MouserError
 from eagle6_librarian.part_builder import (
     execute_part_job,
     materialize_part_spec,
@@ -398,6 +400,60 @@ def _build_parser() -> argparse.ArgumentParser:
     kc_cmd.add_argument("--preview", type=Path, default=None, help="Optional SVG preview path (for .kicad_mod).")
     kc_cmd.add_argument("--overwrite", action="store_true", help="Overwrite destination if it exists.")
     kc_cmd.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON summary.")
+
+    # -- mouser-search subcommand --------------------------------------------
+    mouser_cmd = subparsers.add_parser(
+        "mouser-search",
+        help="Live ephemeral Mouser Search API lookup (reads ~/.mouser-api-key).",
+    )
+    mouser_cmd.add_argument("query", type=str, help="Keyword or part number to search.")
+    mouser_cmd.add_argument(
+        "--mode",
+        choices=("keyword", "partnumber"),
+        default="keyword",
+        help="Search mode (default: keyword).",
+    )
+    mouser_cmd.add_argument("--mfg", type=str, default=None, help="Filter by manufacturer name.")
+    mouser_cmd.add_argument("--all-stock", action="store_true", help="Include out-of-stock parts.")
+    mouser_cmd.add_argument("--rohs", action="store_true", help="Filter to RoHS-compliant parts.")
+    mouser_cmd.add_argument("--exact", action="store_true", help="Exact match for partnumber mode.")
+    mouser_cmd.add_argument("--limit", type=int, default=10, help="Max results (1-50, default: 10).")
+    mouser_cmd.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
+    # -- ref subcommand group (persistent datasheet/drawing vault) -----------
+    ref_cmd = subparsers.add_parser(
+        "ref",
+        help="Manage the persistent manufacturer datasheet & mechanical drawing vault.",
+    )
+    ref_sub = ref_cmd.add_subparsers(dest="ref_action", required=True)
+
+    ref_add = ref_sub.add_parser("add", help="Store a datasheet or drawing from URL or local file.")
+    ref_add.add_argument("--mpn", required=True, type=str, help="Manufacturer part number.")
+    ref_add.add_argument("--mfg", type=str, default="", help="Manufacturer name.")
+    ref_add.add_argument(
+        "--kind",
+        choices=sorted(VALID_DOC_KINDS),
+        default="datasheet",
+        help="Document kind (default: datasheet).",
+    )
+    ref_src = ref_add.add_mutually_exclusive_group(required=True)
+    ref_src.add_argument("--url", type=str, default=None, help="HTTP(S) URL to download.")
+    ref_src.add_argument("--file", type=Path, default=None, help="Local file path to copy into vault.")
+    ref_add.add_argument("--notes", type=str, default="", help="Optional notes.")
+    ref_add.add_argument("--store-dir", type=Path, default=None, help="Override reference vault directory.")
+    ref_add.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
+    ref_list = ref_sub.add_parser("list", help="List stored datasheets and drawings.")
+    ref_list.add_argument("--mpn", type=str, default=None, help="Filter by MPN substring.")
+    ref_list.add_argument("--mfg", type=str, default=None, help="Filter by manufacturer substring.")
+    ref_list.add_argument(
+        "--kind",
+        choices=sorted(VALID_DOC_KINDS),
+        default=None,
+        help="Filter by document kind.",
+    )
+    ref_list.add_argument("--store-dir", type=Path, default=None, help="Override reference vault directory.")
+    ref_list.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
 
     return parser
 
@@ -929,6 +985,81 @@ def _run_import_kicad(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_mouser_search(args: argparse.Namespace) -> int:
+    client = MouserClient()
+    res = client.search(
+        args.query,
+        mode=args.mode,
+        manufacturer=args.mfg,
+        in_stock_only=not args.all_stock,
+        rohs_only=args.rohs,
+        exact=args.exact,
+        limit=args.limit,
+    )
+    if args.as_json:
+        print(json.dumps(res.to_dict(), indent=2))
+        return 0
+    print(f"{res.attribution} — {res.returned_count} of {res.total_results} result(s) (ephemeral)")
+    for p in res.parts:
+        ds = p.datasheet_url if p.datasheet_available else "(no datasheet URL)"
+        print(
+            f"  {p.manufacturer} | {p.mpn} | {p.mouser_part_number} | "
+            f"{p.availability} | {ds}"
+        )
+        if p.product_detail_url:
+            print(f"    Link: {p.product_detail_url}")
+    return 0
+
+
+def _run_ref(args: argparse.Namespace) -> int:
+    store = DatasheetStore(args.store_dir)
+    if args.ref_action == "add":
+        if args.url:
+            doc = store.store_from_url(
+                args.url,
+                mpn=args.mpn,
+                manufacturer=args.mfg,
+                doc_kind=args.kind,
+                notes=args.notes,
+            )
+        else:
+            doc = store.store_from_file(
+                args.file,
+                mpn=args.mpn,
+                manufacturer=args.mfg,
+                doc_kind=args.kind,
+                notes=args.notes,
+            )
+        if args.as_json:
+            print(
+                json.dumps(
+                    {"document": doc.to_dict(), "datasheet_source": doc.to_datasheet_source_dict()},
+                    indent=2,
+                )
+            )
+        else:
+            print(f"Stored {doc.doc_kind} for {doc.mpn} -> {doc.local_path} (id={doc.doc_id})")
+        return 0
+
+    docs = store.list_documents(mpn=args.mpn, manufacturer=args.mfg, doc_kind=args.kind)
+    if args.as_json:
+        print(
+            json.dumps(
+                {
+                    "store_dir": str(store.root),
+                    "count": len(docs),
+                    "documents": [d.to_dict() for d in docs],
+                },
+                indent=2,
+            )
+        )
+    else:
+        print(f"Reference vault: {store.root} ({len(docs)} document(s))")
+        for d in docs:
+            print(f"  [{d.doc_id}] {d.manufacturer} | {d.mpn} | {d.doc_kind} | {d.local_path}")
+    return 0
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Entry point for the ``eagle6-librarian`` CLI."""
     parser = _build_parser()
@@ -959,10 +1090,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return _run_normalize(args)
         if args.command == "import-kicad":
             return _run_import_kicad(args)
+        if args.command == "mouser-search":
+            return _run_mouser_search(args)
+        if args.command == "ref":
+            return _run_ref(args)
     except (
         FileNotFoundError,
         LegacyBinaryEagleError,
         EagleParseError,
+        MouserError,
         ValueError,
         FileExistsError,
         json.JSONDecodeError,

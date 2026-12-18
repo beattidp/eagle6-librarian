@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from eagle6_librarian.auditor import AuditConfig, AuditFinding, AuditReport, LibraryAuditor, Severity
 from eagle6_librarian.catalog import CatalogEntry, LibraryCatalog, SearchQuery, SearchResult, VariantEntry
+from eagle6_librarian.datasheet_store import DEFAULT_DATASHEETS_DIR, DatasheetStore, StoredDocument
 from eagle6_librarian.ipc7351 import (
     CHIP_PRESETS_MM,
     DensityLevel,
@@ -53,6 +54,18 @@ from eagle6_librarian.models import (
     Package,
     Symbol,
 )
+from eagle6_librarian.mouser_client import (
+    MOUSER_ATTRIBUTION,
+    MouserApiError,
+    MouserClient,
+    MouserConfigError,
+    MouserError,
+    MouserPart,
+    MouserPriceBreak,
+    MouserSearchResponse,
+    is_mouser_configured,
+    load_mouser_api_key,
+)
 from eagle6_librarian.part_builder import (
     build_library_from_part_spec,
     build_symbol_for_gate,
@@ -78,12 +91,15 @@ from eagle6_librarian.svg_preview import render_package_svg, render_symbol_svg, 
 __all__ = [
     "__version__",
     "CHIP_PRESETS_MM",
+    "DEFAULT_DATASHEETS_DIR",
     "INCH_GRID_MM",
+    "MOUSER_ATTRIBUTION",
     "AuditConfig",
     "AuditFinding",
     "AuditReport",
     "CatalogEntry",
     "DatasheetSource",
+    "DatasheetStore",
     "DensityLevel",
     "Deviceset",
     "EagleDocument",
@@ -99,6 +115,13 @@ __all__ = [
     "LibraryAuditor",
     "LibraryCatalog",
     "LibraryDiff",
+    "MouserApiError",
+    "MouserClient",
+    "MouserConfigError",
+    "MouserError",
+    "MouserPart",
+    "MouserPriceBreak",
+    "MouserSearchResponse",
     "NormalizeConfig",
     "Package",
     "PackageVariantSpec",
@@ -109,6 +132,7 @@ __all__ = [
     "SearchQuery",
     "SearchResult",
     "Severity",
+    "StoredDocument",
     "Symbol",
     "VariantEntry",
     "build_library_from_part_spec",
@@ -130,6 +154,8 @@ __all__ = [
     "generate_sot",
     "import_kicad_mod",
     "import_kicad_sym",
+    "is_mouser_configured",
+    "load_mouser_api_key",
     "load_pins_from_csv",
     "materialize_part_spec",
     "merge_libraries",
