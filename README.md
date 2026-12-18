@@ -33,3 +33,8 @@ pip install -e ".[dev]"
 # Run test suite
 pytest
 ```
+
+---
+
+### Credit where Credit is Due:
+The code for this application was developed with [Google Antigravity](https://antigravity.google/).  _Thank you!_
