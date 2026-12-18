@@ -46,6 +46,47 @@ class MouserApiError(MouserError):
     """Raised when a Mouser API request fails or returns API errors."""
 
 
+class MouserAuthError(MouserApiError):
+    """Raised when the Mouser API key is rejected or unauthorized."""
+
+
+_AUTH_ERROR_PHRASES: tuple[str, ...] = (
+    "api key",
+    "invalid unique identifier",
+    "unauthorized",
+    "access denied",
+)
+
+
+def _is_auth_error_message(message: str) -> bool:
+    low = message.lower()
+    if any(phrase in low for phrase in _AUTH_ERROR_PHRASES):
+        return True
+    return "invalid" in low and "key" in low
+
+
+@dataclass(frozen=True)
+class MouserStatus:
+    """Availability and validation status for the Mouser Search API."""
+
+    enabled: bool
+    configured: bool
+    validated: bool
+    status: str  # "enabled" | "unverified" | "disabled_missing_key" | "disabled_invalid_key" | "disabled_unreachable"
+    warning: Optional[str]
+    key_path: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "enabled": self.enabled,
+            "configured": self.configured,
+            "validated": self.validated,
+            "status": self.status,
+            "warning": self.warning,
+            "key_path": self.key_path,
+        }
+
+
 def _redact_api_key(text: str, api_key: str) -> str:
     """Scrub raw and URL-encoded API key occurrences from error messages."""
     if not text or not api_key:
@@ -279,6 +320,101 @@ class MouserClient:
         self._limiter = _RateLimiter(
             min_interval_s=min_interval_s, clock=clock, sleeper=sleeper
         )
+        self._validated: bool = False
+        self._disabled_status: Optional[str] = None
+        self._disabled_warning: Optional[str] = None
+
+    def _display_key_path(self) -> str:
+        if self._explicit_api_key is not None:
+            return "<explicit>"
+        if self._key_path is None:
+            return "~/.mouser-api-key"
+        return str(self._key_path)
+
+    def reset_status(self) -> None:
+        """Clear cached in-memory validation and disabled state."""
+        self._validated = False
+        self._disabled_status = None
+        self._disabled_warning = None
+
+    def check_status(self, *, verify_live: bool = False) -> MouserStatus:
+        """Check whether Mouser API features are enabled, missing a key, or invalid."""
+        key_display = self._display_key_path()
+        try:
+            self._get_api_key()
+        except MouserConfigError:
+            return MouserStatus(
+                enabled=False,
+                configured=False,
+                validated=False,
+                status="disabled_missing_key",
+                warning=(
+                    f"Mouser API key not found or empty at '{key_display}'. "
+                    "Mouser search features are disabled."
+                ),
+                key_path=key_display,
+            )
+
+        if self._disabled_status == "disabled_invalid_key":
+            return MouserStatus(
+                enabled=False,
+                configured=True,
+                validated=False,
+                status="disabled_invalid_key",
+                warning=self._disabled_warning,
+                key_path=key_display,
+            )
+
+        if verify_live:
+            try:
+                self._post_json(
+                    "/v1/search/partnumber",
+                    {
+                        "SearchByPartRequest": {
+                            "mouserPartNumber": "LM358",
+                            "partSearchOptions": "Exact",
+                        }
+                    },
+                )
+            except MouserAuthError:
+                return MouserStatus(
+                    enabled=False,
+                    configured=True,
+                    validated=False,
+                    status="disabled_invalid_key",
+                    warning=self._disabled_warning
+                    or "Mouser API key is invalid or unauthorized. Mouser search features are disabled.",
+                    key_path=key_display,
+                )
+            except MouserApiError as exc:
+                return MouserStatus(
+                    enabled=False,
+                    configured=True,
+                    validated=False,
+                    status="disabled_unreachable",
+                    warning=(
+                        f"Mouser API is currently unreachable ({exc}). "
+                        "Mouser search features are disabled."
+                    ),
+                    key_path=key_display,
+                )
+            return MouserStatus(
+                enabled=True,
+                configured=True,
+                validated=True,
+                status="enabled",
+                warning=None,
+                key_path=key_display,
+            )
+
+        return MouserStatus(
+            enabled=True,
+            configured=True,
+            validated=self._validated,
+            status="enabled" if self._validated else "unverified",
+            warning=None,
+            key_path=key_display,
+        )
 
     def _get_api_key(self) -> str:
         if self._explicit_api_key is not None:
@@ -288,6 +424,12 @@ class MouserClient:
         return load_mouser_api_key(self._key_path)
 
     def _post_json(self, endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if self._disabled_status == "disabled_invalid_key":
+            raise MouserAuthError(
+                self._disabled_warning
+                or "Mouser API key is invalid or unauthorized. Mouser search features are disabled."
+            )
+
         api_key = self._get_api_key()
         self._limiter.wait()
 
@@ -308,6 +450,13 @@ class MouserClient:
                 raw_bytes = resp.read()
         except urllib.error.HTTPError as exc:
             detail = _redact_api_key(f"HTTP {exc.code}: {exc.reason}", api_key)
+            if exc.code in (401, 403):
+                self._disabled_status = "disabled_invalid_key"
+                self._disabled_warning = (
+                    "Mouser API key is invalid or unauthorized. "
+                    "Mouser search features are disabled."
+                )
+                raise MouserAuthError(f"Mouser API authentication failed ({detail}).") from None
             raise MouserApiError(f"Mouser API request failed ({detail}).") from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             detail = _redact_api_key(str(exc), api_key)
@@ -325,8 +474,19 @@ class MouserClient:
                 _redact_api_key(str(e.get("Message") or e), api_key)
                 for e in errors
             ]
-            raise MouserApiError(f"Mouser API error: {'; '.join(messages)}")
+            joined = "; ".join(messages)
+            if any(_is_auth_error_message(m) for m in messages):
+                self._disabled_status = "disabled_invalid_key"
+                self._disabled_warning = (
+                    "Mouser API key is invalid or unauthorized. "
+                    "Mouser search features are disabled."
+                )
+                raise MouserAuthError(f"Mouser API authentication error: {joined}")
+            raise MouserApiError(f"Mouser API error: {joined}")
 
+        self._validated = True
+        self._disabled_status = None
+        self._disabled_warning = None
         return data
 
     def _to_response(

@@ -17,12 +17,16 @@ Adds live, ToS-compliant part search via the [Mouser Search API](https://api.mou
 - `StoredDocument.to_datasheet_source_dict()` maps directly to `DatasheetSource` in `jobs.py`.
 
 ## MCP Tools (`eagle6-librarian-mcp`)
-- `search_mouser_parts(query, mode="keyword", manufacturer=None, in_stock_only=True, rohs_only=False, exact=False, limit=10)`
+- `get_mouser_status(verify_live=False)` — Returns `{enabled, configured, validated, status, warning, key_path}` so callers and UIs can hide Mouser controls and show an initial warning notice when the key is missing or invalid.
+- `search_mouser_parts(query, mode="keyword", manufacturer=None, in_stock_only=True, rohs_only=False, exact=False, limit=10)` — Fail-closed: when disabled (`disabled_missing_key` / `disabled_invalid_key`), returns `enabled: false`, `parts: []`, and `warning` instead of crashing.
 - `store_part_reference(mpn, manufacturer="", doc_kind="datasheet", url=None, local_path=None, notes="", store_dir=None)`
 - `list_part_references(mpn=None, manufacturer=None, doc_kind=None, store_dir=None)`
 
 ## CLI Commands
 ```bash
+# Check Mouser API key availability / live validity
+eagle6-librarian mouser-status --verify --json
+
 # Live ephemeral Mouser search
 eagle6-librarian mouser-search LM358DR --mode partnumber --limit 2
 eagle6-librarian mouser-search STM32G030 --mfg STMicroelectronics --json

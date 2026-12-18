@@ -8,7 +8,9 @@ __pycache__/
 .agents/mcp_config.json
 .ruff_cache/
 
-# Temporary library & script artifacts
+# Build & temporary library/script artifacts
+build/
+dist/
 *.lbr.bak
 *.l#1
 *.l#2

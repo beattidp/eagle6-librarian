@@ -401,6 +401,18 @@ def _build_parser() -> argparse.ArgumentParser:
     kc_cmd.add_argument("--overwrite", action="store_true", help="Overwrite destination if it exists.")
     kc_cmd.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON summary.")
 
+    # -- mouser-status subcommand --------------------------------------------
+    mstatus_cmd = subparsers.add_parser(
+        "mouser-status",
+        help="Check whether ~/.mouser-api-key is configured and working.",
+    )
+    mstatus_cmd.add_argument(
+        "--verify",
+        action="store_true",
+        help="Perform a live ephemeral probe against the Mouser Search API.",
+    )
+    mstatus_cmd.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
     # -- mouser-search subcommand --------------------------------------------
     mouser_cmd = subparsers.add_parser(
         "mouser-search",
@@ -985,6 +997,18 @@ def _run_import_kicad(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_mouser_status(args: argparse.Namespace) -> int:
+    status = MouserClient().check_status(verify_live=args.verify)
+    if args.as_json:
+        print(json.dumps(status.to_dict(), indent=2))
+    elif status.enabled:
+        state = "verified" if status.validated else "configured (unverified)"
+        print(f"Mouser API: enabled ({state}) — key: {status.key_path}")
+    else:
+        print(f"WARNING: {status.warning}", file=sys.stderr)
+    return 0 if status.enabled else 1
+
+
 def _run_mouser_search(args: argparse.Namespace) -> int:
     client = MouserClient()
     res = client.search(
@@ -1090,6 +1114,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return _run_normalize(args)
         if args.command == "import-kicad":
             return _run_import_kicad(args)
+        if args.command == "mouser-status":
+            return _run_mouser_status(args)
         if args.command == "mouser-search":
             return _run_mouser_search(args)
         if args.command == "ref":

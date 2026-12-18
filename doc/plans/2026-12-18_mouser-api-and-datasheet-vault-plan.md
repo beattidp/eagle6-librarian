@@ -10,6 +10,7 @@ Integrate the [Mouser Search API](https://api.mouser.com/api/docs/V1) into `eagl
 - **Attribution & unmodified links:** Every response carries `Data provided by Mouser Electronics` and unmodified `ProductDetailUrl` / `DataSheetUrl` links.
 - **API key hygiene:** Loaded strictly from `~/.mouser-api-key` and redacted from all error messages and logs.
 - **Rate limiting:** Client-side minimum interval of `2.2 s` between consecutive requests.
+- **Fail-closed availability:** If `~/.mouser-api-key` is missing, empty, invalid/unauthorized (`MouserAuthError`), or unreachable, Mouser API features disable themselves cleanly and emit an initial warning notice; in `Eagle6-Maker` UI (Phases 2–3), Mouser controls are hidden while the warning banner is shown.
 
 ## Phased Rollout
 1. **Phase 1 (`eagle6-librarian`) — Complete:**

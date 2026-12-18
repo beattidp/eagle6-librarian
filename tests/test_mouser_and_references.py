@@ -260,3 +260,80 @@ def test_mcp_and_cli_mouser_and_references(
     assert rc2 == 0
     out_list = json.loads(capsys.readouterr().out)
     assert out_list["count"] == 2
+
+
+def test_mouser_status_fail_closed_and_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Missing key -> disabled_missing_key + warning notice
+    missing_client = MouserClient(key_path=tmp_path / "no-key", min_interval_s=0.0)
+    st_missing = missing_client.check_status(verify_live=True)
+    assert st_missing.enabled is False
+    assert st_missing.configured is False
+    assert st_missing.status == "disabled_missing_key"
+    assert st_missing.warning is not None
+
+    monkeypatch.setattr(mcp_server, "_mouser_client", missing_client)
+    mcp_st = mcp_server.get_mouser_status()
+    assert mcp_st["enabled"] is False
+    assert mcp_st["status"] == "disabled_missing_key"
+    res_disabled = mcp_server.search_mouser_parts("LM358")
+    assert res_disabled["enabled"] is False
+    assert res_disabled["parts"] == []
+    assert res_disabled["warning"]
+
+    # Invalid API key via HTTP 401 -> disabled_invalid_key and no repeat calls
+    calls = [0]
+
+    def http_401(req: Any, timeout: float = 15.0) -> _FakeResponse:
+        calls[0] += 1
+        raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", None, None)  # type: ignore[arg-type]
+
+    invalid_client = MouserClient(api_key="bad-key", min_interval_s=0.0, transport=http_401)
+    st_401 = invalid_client.check_status(verify_live=True)
+    assert st_401.enabled is False
+    assert st_401.status == "disabled_invalid_key"
+    assert calls[0] == 1
+    # Second check fails fast without hitting transport
+    st_401_cached = invalid_client.check_status(verify_live=True)
+    assert st_401_cached.enabled is False
+    assert calls[0] == 1
+
+    # Invalid API key via Mouser Errors payload
+    def api_auth_err(req: Any, timeout: float = 15.0) -> _FakeResponse:
+        return _FakeResponse(
+            json.dumps({"Errors": [{"Message": "Invalid unique identifier"}]}).encode("utf-8")
+        )
+
+    bad_id_client = MouserClient(api_key="bad-id", min_interval_s=0.0, transport=api_auth_err)
+    monkeypatch.setattr(mcp_server, "_mouser_client", bad_id_client)
+    res_auth = mcp_server.search_mouser_parts("LM358")
+    assert res_auth["enabled"] is False
+    assert res_auth["status"] == "disabled_invalid_key"
+
+    # Unreachable network -> disabled_unreachable
+    def net_err(req: Any, timeout: float = 15.0) -> _FakeResponse:
+        raise urllib.error.URLError("network down")
+
+    down_client = MouserClient(api_key="ok-key", min_interval_s=0.0, transport=net_err)
+    st_down = down_client.check_status(verify_live=True)
+    assert st_down.enabled is False
+    assert st_down.status == "disabled_unreachable"
+    assert st_down.warning is not None
+
+    # Valid live probe -> enabled + validated
+    def ok_transport(req: Any, timeout: float = 15.0) -> _FakeResponse:
+        return _FakeResponse(json.dumps(_sample_mouser_payload("")).encode("utf-8"))
+
+    ok_client = MouserClient(api_key="good-key", min_interval_s=0.0, transport=ok_transport)
+    st_ok = ok_client.check_status(verify_live=True)
+    assert st_ok.enabled is True
+    assert st_ok.validated is True
+    assert st_ok.status == "enabled"
+    assert st_ok.warning is None
+
+    # CLI mouser-status --json
+    rc_status = cli.main(["mouser-status", "--json"])
+    out_status = json.loads(capsys.readouterr().out)
+    assert "enabled" in out_status
+    assert rc_status in (0, 1)

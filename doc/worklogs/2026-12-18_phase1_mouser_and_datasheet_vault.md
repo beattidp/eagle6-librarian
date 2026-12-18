@@ -17,3 +17,10 @@
 ## Verification
 - `pytest -q` → **65 passed** (60 existing + 5 new).
 - Live smoke test: `eagle6-librarian mouser-search LM358DR --mode partnumber --limit 2` → returned 2 of 5 results with `Data provided by Mouser Electronics`, unmodified links, and no key leakage.
+
+## Update (2026-12-18 13:23 MST) — Fail-Closed Status & Build Cleanup
+- Added `MouserAuthError`, `MouserStatus`, `check_status(verify_live=...)`, and `reset_status()` to `src/eagle6_librarian/mouser_client.py` so missing, invalid, or unreachable API keys disable Mouser features cleanly with an initial warning notice (and fail fast without repeating bad-key calls).
+- Added MCP tool `get_mouser_status` and fail-closed handling in `search_mouser_parts`.
+- Added CLI subcommand `mouser-status --verify --json`.
+- Untracked accidentally committed `build/` directory and added `build/` and `dist/` to `.gitignore`.
+- Verified: `pytest -q` → **66 passed**; live `eagle6-librarian mouser-status --verify --json` → `enabled: true, validated: true`.

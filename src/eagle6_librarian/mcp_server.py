@@ -43,7 +43,12 @@ from eagle6_librarian.lib_ops import (
 )
 from eagle6_librarian.datasheet_store import DatasheetStore
 from eagle6_librarian.models import Library
-from eagle6_librarian.mouser_client import MouserClient
+from eagle6_librarian.mouser_client import (
+    MOUSER_ATTRIBUTION,
+    MouserAuthError,
+    MouserClient,
+    MouserConfigError,
+)
 from eagle6_librarian.part_builder import execute_part_job, materialize_part_spec
 from eagle6_librarian.parser import parse_eagle_file
 from eagle6_librarian.scr_writer import (
@@ -426,6 +431,12 @@ def import_kicad_file(
 
 
 @mcp.tool()
+def get_mouser_status(verify_live: bool = False) -> dict[str, Any]:
+    """Check whether Mouser API features are enabled, missing a key, or disabled due to an invalid key."""
+    return _get_mouser_client().check_status(verify_live=verify_live).to_dict()
+
+
+@mcp.tool()
 def search_mouser_parts(
     query: str,
     mode: str = "keyword",
@@ -437,16 +448,44 @@ def search_mouser_parts(
 ) -> dict[str, Any]:
     """Live, ephemeral Mouser Search API lookup (ToS-compliant: never cached or stored on disk)."""
     client = _get_mouser_client()
-    response = client.search(
-        query,
-        mode=mode,
-        manufacturer=manufacturer,
-        in_stock_only=in_stock_only,
-        rohs_only=rohs_only,
-        exact=exact,
-        limit=limit,
-    )
-    return response.to_dict()
+
+    def _disabled_payload(status: str, warning: Optional[str]) -> dict[str, Any]:
+        return {
+            "enabled": False,
+            "status": status,
+            "warning": warning,
+            "query": query,
+            "mode": mode,
+            "manufacturer": manufacturer,
+            "total_results": 0,
+            "returned_count": 0,
+            "parts": [],
+            "attribution": MOUSER_ATTRIBUTION,
+            "source": "Mouser Electronics",
+            "ephemeral_only": True,
+        }
+
+    st = client.check_status(verify_live=False)
+    if not st.enabled:
+        return _disabled_payload(st.status, st.warning)
+
+    try:
+        response = client.search(
+            query,
+            mode=mode,
+            manufacturer=manufacturer,
+            in_stock_only=in_stock_only,
+            rohs_only=rohs_only,
+            exact=exact,
+            limit=limit,
+        )
+    except (MouserConfigError, MouserAuthError):
+        st_after = client.check_status(verify_live=False)
+        return _disabled_payload(st_after.status, st_after.warning)
+
+    payload = response.to_dict()
+    payload["enabled"] = True
+    return payload
 
 
 @mcp.tool()
