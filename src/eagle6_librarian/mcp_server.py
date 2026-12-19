@@ -42,6 +42,13 @@ from eagle6_librarian.lib_ops import (
     normalize_library,
 )
 from eagle6_librarian.datasheet_store import DatasheetStore
+from eagle6_librarian.digikey_client import (
+    DIGIKEY_ATTRIBUTION,
+    DigiKeyAuthError,
+    DigiKeyClient,
+    DigiKeyConfigError,
+    DigiKeyThrottleError,
+)
 from eagle6_librarian.models import Library
 from eagle6_librarian.mouser_client import (
     MOUSER_ATTRIBUTION,
@@ -63,6 +70,7 @@ DEFAULT_JOBS_DIR = ".eagle6-librarian/jobs"
 mcp = _MCPServer("eagle6-librarian")
 
 _mouser_client: Optional[MouserClient] = None
+_digikey_client: Optional[DigiKeyClient] = None
 
 
 def _get_mouser_client() -> MouserClient:
@@ -71,6 +79,14 @@ def _get_mouser_client() -> MouserClient:
     if _mouser_client is None:
         _mouser_client = MouserClient()
     return _mouser_client
+
+
+def _get_digikey_client() -> DigiKeyClient:
+    """Return a module-level singleton so OAuth2 token and rate limiting span MCP calls."""
+    global _digikey_client
+    if _digikey_client is None:
+        _digikey_client = DigiKeyClient()
+    return _digikey_client
 
 
 def _select_library(path: str, library_name: Optional[str] = None) -> Library:
@@ -533,6 +549,104 @@ def list_part_references(
         "count": len(docs),
         "documents": [d.to_dict() for d in docs],
     }
+
+
+@mcp.tool()
+def get_digikey_status(verify_live: bool = False) -> dict[str, Any]:
+    """Check whether DigiKey API features are enabled, missing credentials, invalid, or throttled."""
+    return _get_digikey_client().check_status(verify_live=verify_live).to_dict()
+
+
+@mcp.tool()
+def search_digikey_parts(
+    query: str,
+    limit: int = 10,
+    in_stock_only: bool = True,
+    exclude_marketplace: bool = True,
+) -> dict[str, Any]:
+    """Live, ephemeral DigiKey ProductSearch v4 lookup (never cached or persisted)."""
+    client = _get_digikey_client()
+
+    def _disabled_payload(status: str, warning: Optional[str]) -> dict[str, Any]:
+        return {
+            "enabled": False,
+            "status": status,
+            "warning": warning,
+            "query": query,
+            "total_results": 0,
+            "returned_count": 0,
+            "parts": [],
+            "attribution": DIGIKEY_ATTRIBUTION,
+            "source": "DigiKey",
+            "ephemeral_only": True,
+        }
+
+    st = client.check_status(verify_live=False)
+    if not st.enabled:
+        return _disabled_payload(st.status, st.warning)
+
+    try:
+        response = client.search_keyword(
+            query,
+            limit=limit,
+            in_stock_only=in_stock_only,
+            exclude_marketplace=exclude_marketplace,
+        )
+    except (DigiKeyConfigError, DigiKeyAuthError, DigiKeyThrottleError):
+        st_after = client.check_status(verify_live=False)
+        return _disabled_payload(st_after.status, st_after.warning)
+
+    payload = response.to_dict()
+    payload["enabled"] = True
+    return payload
+
+
+@mcp.tool()
+def get_digikey_product_details(product_number: str) -> dict[str, Any]:
+    """Fetch expanded parametric details for a single part from DigiKey ProductSearch v4."""
+    client = _get_digikey_client()
+    st = client.check_status(verify_live=False)
+    if not st.enabled:
+        return {"enabled": False, "status": st.status, "warning": st.warning, "part": None}
+    try:
+        payload = client.get_product_details(product_number)
+    except (DigiKeyConfigError, DigiKeyAuthError, DigiKeyThrottleError):
+        st_after = client.check_status(verify_live=False)
+        return {"enabled": False, "status": st_after.status, "warning": st_after.warning, "part": None}
+    payload["enabled"] = True
+    return payload
+
+
+@mcp.tool()
+def get_digikey_media(product_number: str) -> dict[str, Any]:
+    """Fetch datasheet/photo/media links for a part from DigiKey ProductSearch v4."""
+    client = _get_digikey_client()
+    st = client.check_status(verify_live=False)
+    if not st.enabled:
+        return {"enabled": False, "status": st.status, "warning": st.warning, "media": []}
+    try:
+        payload = client.get_product_media(product_number)
+    except (DigiKeyConfigError, DigiKeyAuthError, DigiKeyThrottleError):
+        st_after = client.check_status(verify_live=False)
+        return {"enabled": False, "status": st_after.status, "warning": st_after.warning, "media": []}
+    payload["enabled"] = True
+    return payload
+
+
+@mcp.tool()
+def get_digikey_substitutions(product_number: str) -> dict[str, Any]:
+    """Fetch active replacement/substitution suggestions for a part from DigiKey v4."""
+    client = _get_digikey_client()
+    st = client.check_status(verify_live=False)
+    if not st.enabled:
+        return {"enabled": False, "status": st.status, "warning": st.warning, "substitutions": []}
+    try:
+        payload = client.get_substitutions(product_number)
+    except (DigiKeyConfigError, DigiKeyAuthError, DigiKeyThrottleError):
+        st_after = client.check_status(verify_live=False)
+        return {"enabled": False, "status": st_after.status, "warning": st_after.warning, "substitutions": []}
+    payload["enabled"] = True
+    return payload
 
 
 def main() -> None:

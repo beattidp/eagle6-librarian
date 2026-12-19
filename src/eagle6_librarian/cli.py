@@ -42,6 +42,7 @@ from eagle6_librarian.lib_ops import (
     normalize_library,
 )
 from eagle6_librarian.datasheet_store import DatasheetStore, VALID_DOC_KINDS
+from eagle6_librarian.digikey_client import DigiKeyClient, DigiKeyError
 from eagle6_librarian.models import Library
 from eagle6_librarian.mouser_client import MouserClient, MouserError
 from eagle6_librarian.part_builder import (
@@ -431,6 +432,34 @@ def _build_parser() -> argparse.ArgumentParser:
     mouser_cmd.add_argument("--exact", action="store_true", help="Exact match for partnumber mode.")
     mouser_cmd.add_argument("--limit", type=int, default=10, help="Max results (1-50, default: 10).")
     mouser_cmd.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
+    # -- digikey subcommands -------------------------------------------------
+    dk_status_cmd = subparsers.add_parser(
+        "digikey-status",
+        help="Check whether ~/.digikey-api-key (CLIENT_ID:CLIENT_SECRET) is configured and working.",
+    )
+    dk_status_cmd.add_argument(
+        "--verify",
+        action="store_true",
+        help="Validate credentials live via DigiKey OAuth2 client_credentials.",
+    )
+    dk_status_cmd.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
+    dk_search_cmd = subparsers.add_parser(
+        "digikey-search",
+        help="Live ephemeral DigiKey ProductSearch v4 lookup.",
+    )
+    dk_search_cmd.add_argument("query", type=str, help="Keyword or part number.")
+    dk_search_cmd.add_argument("--limit", type=int, default=10, help="Max results (1-50, default: 10).")
+    dk_search_cmd.add_argument("--all-stock", action="store_true", help="Include out-of-stock parts.")
+    dk_search_cmd.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
+    dk_details_cmd = subparsers.add_parser(
+        "digikey-details",
+        help="Fetch expanded parametric details for a single part from DigiKey v4.",
+    )
+    dk_details_cmd.add_argument("product_number", type=str, help="MPN or DigiKey part number.")
+    dk_details_cmd.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
 
     # -- ref subcommand group (persistent datasheet/drawing vault) -----------
     ref_cmd = subparsers.add_parser(
@@ -1035,6 +1064,56 @@ def _run_mouser_search(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run_digikey_status(args: argparse.Namespace) -> int:
+    status = DigiKeyClient().check_status(verify_live=args.verify)
+    if args.as_json:
+        print(json.dumps(status.to_dict(), indent=2))
+    elif status.enabled:
+        state = "verified" if status.validated else "configured (unverified)"
+        print(f"DigiKey API: enabled ({state}) — key: {status.key_path}")
+    else:
+        print(f"WARNING: {status.warning}", file=sys.stderr)
+    return 0 if status.enabled else 1
+
+
+def _run_digikey_search(args: argparse.Namespace) -> int:
+    client = DigiKeyClient()
+    res = client.search_keyword(
+        args.query,
+        limit=args.limit,
+        in_stock_only=not args.all_stock,
+    )
+    if args.as_json:
+        print(json.dumps(res.to_dict(), indent=2))
+        return 0
+    print(f"{res.attribution} — {res.returned_count} of {res.total_results} result(s) (ephemeral)")
+    for p in res.parts:
+        pkg = p.supplier_device_package or p.package_case or "-"
+        ds = p.datasheet_url if p.datasheet_available else "(no datasheet URL)"
+        print(
+            f"  {p.manufacturer} | {p.mpn} | {p.digikey_part_number} | "
+            f"{pkg} | qty={p.quantity_available} | {ds}"
+        )
+        if p.product_url:
+            print(f"    Link: {p.product_url}")
+    return 0
+
+
+def _run_digikey_details(args: argparse.Namespace) -> int:
+    client = DigiKeyClient()
+    res = client.get_product_details(args.product_number)
+    if args.as_json:
+        print(json.dumps(res, indent=2))
+        return 0
+    part = res["part"]
+    print(f"{res['attribution']} (ephemeral)")
+    print(f"  {part['manufacturer']} | {part['mpn']} | {part['digikey_part_number']}")
+    print(f"  Status: {part['product_status']} | Qty: {part['quantity_available']} | Price: {part['unit_price']}")
+    print(f"  Package: {part['supplier_device_package'] or part['package_case'] or '-'}")
+    print(f"  Datasheet: {part['datasheet_url'] or '(none)'}")
+    return 0
+
+
 def _run_ref(args: argparse.Namespace) -> int:
     store = DatasheetStore(args.store_dir)
     if args.ref_action == "add":
@@ -1118,6 +1197,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return _run_mouser_status(args)
         if args.command == "mouser-search":
             return _run_mouser_search(args)
+        if args.command == "digikey-status":
+            return _run_digikey_status(args)
+        if args.command == "digikey-search":
+            return _run_digikey_search(args)
+        if args.command == "digikey-details":
+            return _run_digikey_details(args)
         if args.command == "ref":
             return _run_ref(args)
     except (
@@ -1125,6 +1210,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         LegacyBinaryEagleError,
         EagleParseError,
         MouserError,
+        DigiKeyError,
         ValueError,
         FileExistsError,
         json.JSONDecodeError,
