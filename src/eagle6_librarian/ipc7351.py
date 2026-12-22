@@ -759,6 +759,68 @@ def generate_header(
 # ---------------------------------------------------------------------------
 
 
+_DIM_ALIASES: dict[str, tuple[str, ...]] = {
+    "body_l": ("body_length", "length", "pkg_length"),
+    "body_w": ("body_width", "width", "pkg_width"),
+    "span": ("lead_span", "total_width", "overall_width", "pin_span"),
+    "span_x": ("lead_span_x", "total_width_x"),
+    "span_y": ("lead_span_y", "total_width_y"),
+    "lead_l": ("lead_length", "foot_length"),
+    "lead_w": ("lead_width", "pin_width"),
+    "term_l": ("terminal_length", "termination_length", "end_cap_length"),
+    "ep_w": ("exposed_pad_width", "thermal_pad_width", "ep_width"),
+    "ep_l": ("exposed_pad_length", "thermal_pad_length", "ep_length"),
+    "pin_count": ("pins", "num_pins", "n_pins", "pad_count"),
+    "pitch": ("lead_pitch", "pin_pitch", "pad_pitch"),
+    "drill": ("drill_diameter", "hole_diameter"),
+    "pad_diameter": ("pad_dia", "outer_diameter"),
+}
+
+
+def _normalize_dimensions(raw: Mapping[str, float], family: str) -> dict[str, float]:
+    """Copy ``raw`` and fill canonical dimension keys from common aliases when absent."""
+    d: dict[str, float] = dict(raw)
+    for canonical, aliases in _DIM_ALIASES.items():
+        if canonical not in d:
+            for alias in aliases:
+                if alias in d:
+                    d[canonical] = d[alias]
+                    break
+
+    if family == "dip" and "row_spacing" not in d:
+        for alias in ("row_pitch", "lead_span", "span"):
+            if alias in d:
+                d["row_spacing"] = d[alias]
+                break
+
+    if family == "header" and "pins_per_row" not in d:
+        rows = int(d.get("rows", 1))
+        if "pins" in d:
+            total = int(d["pins"])
+            if rows > 1 and total % rows == 0:
+                d["pins_per_row"] = float(total // rows)
+            elif rows == 1:
+                d["pins_per_row"] = float(total)
+        elif "pin_count" in d:
+            total = int(d["pin_count"])
+            if rows > 1 and total % rows == 0:
+                d["pins_per_row"] = float(total // rows)
+            elif rows == 1:
+                d["pins_per_row"] = float(total)
+
+    return d
+
+
+def _require_dim(d: Mapping[str, float], key: str, family: str, expected: str) -> float:
+    """Return required dimension ``key`` or raise an actionable ``ValueError``."""
+    if key not in d:
+        raise ValueError(
+            f"Missing required dimension '{key}' for family '{family}'. "
+            f"Expected keys: {expected}. Received keys: {sorted(d.keys())}"
+        )
+    return float(d[key])
+
+
 def generate_package_from_variant(
     variant: PackageVariantSpec, *, hand_solder: bool = False
 ) -> Package:
@@ -768,7 +830,7 @@ def generate_package_from_variant(
     ``qfp``/``lqfp``/``tqfp``, ``qfn``/``dfn``, ``sot``, ``dip``, and ``header``.
     """
     fam = variant.family.strip().lower()
-    d: Mapping[str, float] = variant.dimensions_mm
+    d = _normalize_dimensions(variant.dimensions_mm, fam)
     density = _resolve_density(variant.ipc_density)
 
     if fam == "chip":
@@ -781,26 +843,28 @@ def generate_package_from_variant(
             hand_solder=hand_solder,
         )
     if fam in ("soic", "sop", "ssop", "tssop", "msop"):
+        expected = "pin_count, pitch, span, body_w, body_l, [lead_w, lead_l]"
         return generate_soic(
             variant.package_name,
-            pin_count=int(d["pin_count"]),
-            pitch=float(d["pitch"]),
-            span=float(d["span"]),
-            body_w=float(d["body_w"]),
-            body_l=float(d["body_l"]),
+            pin_count=int(_require_dim(d, "pin_count", fam, expected)),
+            pitch=_require_dim(d, "pitch", fam, expected),
+            span=_require_dim(d, "span", fam, expected),
+            body_w=_require_dim(d, "body_w", fam, expected),
+            body_l=_require_dim(d, "body_l", fam, expected),
             lead_w=float(d.get("lead_w", 0.42)),
             lead_l=float(d.get("lead_l", 0.70)),
             density=density,
             hand_solder=hand_solder,
         )
     if fam in ("qfp", "lqfp", "tqfp"):
+        expected = "pin_count, pitch, body_w, [span_x/span, span_y, body_l, lead_w, lead_l]"
         return generate_qfp(
             variant.package_name,
-            pin_count=int(d["pin_count"]),
-            pitch=float(d["pitch"]),
+            pin_count=int(_require_dim(d, "pin_count", fam, expected)),
+            pitch=_require_dim(d, "pitch", fam, expected),
             span_x=float(d.get("span_x", d.get("span", 0.0))),
             span_y=d.get("span_y"),
-            body_w=float(d["body_w"]),
+            body_w=_require_dim(d, "body_w", fam, expected),
             body_l=d.get("body_l"),
             lead_w=float(d.get("lead_w", 0.22)),
             lead_l=float(d.get("lead_l", 0.60)),
@@ -808,11 +872,12 @@ def generate_package_from_variant(
             hand_solder=hand_solder,
         )
     if fam in ("qfn", "dfn"):
+        expected = "pin_count, pitch, body_w, [body_l, lead_w, lead_l, ep_w, ep_l]"
         return generate_qfn(
             variant.package_name,
-            pin_count=int(d["pin_count"]),
-            pitch=float(d["pitch"]),
-            body_w=float(d["body_w"]),
+            pin_count=int(_require_dim(d, "pin_count", fam, expected)),
+            pitch=_require_dim(d, "pitch", fam, expected),
+            body_w=_require_dim(d, "body_w", fam, expected),
             body_l=d.get("body_l"),
             lead_w=float(d.get("lead_w", 0.25)),
             lead_l=float(d.get("lead_l", 0.40)),
@@ -835,9 +900,10 @@ def generate_package_from_variant(
             hand_solder=hand_solder,
         )
     if fam == "dip":
+        expected = "pin_count, [pitch, row_spacing, drill, pad_diameter]"
         return generate_dip(
             variant.package_name,
-            pin_count=int(d["pin_count"]),
+            pin_count=int(_require_dim(d, "pin_count", fam, expected)),
             pitch=float(d.get("pitch", 2.54)),
             row_spacing=float(d.get("row_spacing", 7.62)),
             drill=float(d.get("drill", 0.80)),
@@ -845,9 +911,10 @@ def generate_package_from_variant(
             density=density,
         )
     if fam == "header":
+        expected = "pins_per_row, [rows, pitch, drill, pad_diameter]"
         return generate_header(
             variant.package_name,
-            pins_per_row=int(d["pins_per_row"]),
+            pins_per_row=int(_require_dim(d, "pins_per_row", fam, expected)),
             rows=int(d.get("rows", 1)),
             pitch=float(d.get("pitch", 2.54)),
             drill=float(d.get("drill", 1.00)),

@@ -16,8 +16,14 @@ from typing import Any, Optional
 
 try:
     from mcp.server.mcpserver import MCPServer as _MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError as _ToolError
 except ImportError:  # pragma: no cover - mcp 1.x fallback
     from mcp.server.fastmcp import FastMCP as _MCPServer  # type: ignore[no-redef]
+
+    try:
+        from mcp.server.fastmcp.exceptions import ToolError as _ToolError  # type: ignore[no-redef]
+    except ImportError:
+        _ToolError = ValueError  # type: ignore[assignment,misc]
 
 from eagle6_librarian.auditor import AuditConfig, LibraryAuditor
 from eagle6_librarian.catalog import LibraryCatalog, SearchQuery
@@ -276,29 +282,43 @@ def generate_package(
     preview_svg: Optional[str] = None,
     overwrite: bool = False,
 ) -> dict[str, Any]:
-    """Generate an IPC-7351B/IPC-2222 EAGLE v6 package, self-audit it, and optionally write .scr and SVG preview."""
-    if family.strip().lower() == "chip" and preset:
-        pkg = generate_chip(name, preset=preset, density=density, hand_solder=hand_solder)
-    else:
-        variant = PackageVariantSpec(
-            variant_name="",
-            package_name=name,
-            family=family,
-            ipc_density=density,
-            dimensions_mm=dict(dimensions_mm or {}),
-        )
-        pkg = generate_package_from_variant(variant, hand_solder=hand_solder)
+    """Generate an IPC-7351B/IPC-2222 EAGLE v6 package, self-audit it, and optionally write .scr and SVG preview.
 
-    findings = LibraryAuditor(AuditConfig(require_vector_font=True)).audit_library(
-        Library(name="generated", packages={pkg.name: pkg}), check_hygiene=False
-    )
-    script = emit_package_script(pkg)
-    scr_path = str(write_script(script, output_scr, overwrite=overwrite)) if output_scr else None
-    svg_path = (
-        str(write_svg(render_package_svg(pkg), preview_svg, overwrite=overwrite))
-        if preview_svg
-        else None
-    )
+    Supported families and canonical ``dimensions_mm`` keys:
+      - ``chip``: ``preset`` (e.g. "0805") or ``body_l, body_w, term_l``
+      - ``soic`` / ``sop`` / ``ssop`` / ``tssop`` / ``msop``: ``pin_count, pitch, span, body_w, body_l`` (optional ``lead_w, lead_l``)
+      - ``qfp`` / ``lqfp`` / ``tqfp``: ``pin_count, pitch, body_w`` (optional ``span_x/span, span_y, body_l, lead_w, lead_l``)
+      - ``qfn`` / ``dfn``: ``pin_count, pitch, body_w`` (optional ``body_l, lead_w, lead_l, ep_w, ep_l``)
+      - ``sot`` / ``sot23`` / ``sc70``: optional ``pin_count, pitch, span, body_w, body_l, lead_w, lead_l``
+      - ``dip``: ``pin_count`` (optional ``pitch, row_spacing, drill, pad_diameter``)
+      - ``header``: ``pins_per_row`` (optional ``rows, pitch, drill, pad_diameter``)
+    Common long-form aliases (e.g. ``body_length``, ``body_width``, ``lead_span``, ``lead_length``, ``lead_width``) are also accepted.
+    """
+    try:
+        if family.strip().lower() == "chip" and preset:
+            pkg = generate_chip(name, preset=preset, density=density, hand_solder=hand_solder)
+        else:
+            variant = PackageVariantSpec(
+                variant_name="",
+                package_name=name,
+                family=family,
+                ipc_density=density,
+                dimensions_mm=dict(dimensions_mm or {}),
+            )
+            pkg = generate_package_from_variant(variant, hand_solder=hand_solder)
+
+        findings = LibraryAuditor(AuditConfig(require_vector_font=True)).audit_library(
+            Library(name="generated", packages={pkg.name: pkg}), check_hygiene=False
+        )
+        script = emit_package_script(pkg)
+        scr_path = str(write_script(script, output_scr, overwrite=overwrite)) if output_scr else None
+        svg_path = (
+            str(write_svg(render_package_svg(pkg), preview_svg, overwrite=overwrite))
+            if preview_svg
+            else None
+        )
+    except (ValueError, KeyError, FileExistsError) as exc:
+        raise _ToolError(str(exc)) from exc
     return {
         "package": pkg.name,
         "family": family,
@@ -319,10 +339,13 @@ def generate_part(
     overwrite: bool = False,
 ) -> dict[str, Any]:
     """Synthesize a multi-gate symbol, IPC-7351B packages, and multi-variant deviceset directly from a PartSpec dict."""
-    spec = PartSpec.from_dict(part_spec)
-    return materialize_part_spec(
-        spec, output_dir, hand_solder=hand_solder, overwrite=overwrite
-    )
+    try:
+        spec = PartSpec.from_dict(part_spec)
+        return materialize_part_spec(
+            spec, output_dir, hand_solder=hand_solder, overwrite=overwrite
+        )
+    except (ValueError, KeyError, FileExistsError) as exc:
+        raise _ToolError(str(exc)) from exc
 
 
 @mcp.tool()

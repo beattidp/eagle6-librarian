@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from eagle6_librarian import mcp_server
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -118,6 +120,35 @@ def test_mcp_generate_extract_diff_normalize_and_kicad(tmp_path: Path) -> None:
     )
     kc_res = mcp_server.import_kicad_file(str(mod_file), str(tmp_path / "kc.scr"))
     assert kc_res["packages"] == ["TEST_PAD"]
+
+    # Regression test: long-form dimension aliases (exact AI payload)
+    ssop_res = mcp_server.generate_package(
+        family="sop",
+        name="SSOP16_IPC",
+        density="N",
+        dimensions_mm={
+            "body_length": 4.9,
+            "body_width": 3.9,
+            "lead_length": 0.65,
+            "lead_span": 6,
+            "lead_width": 0.25,
+            "pin_count": 16,
+            "pitch": 0.635,
+        },
+        overwrite=True,
+    )
+    assert ssop_res["package"] == "SSOP16_IPC"
+    assert ssop_res["smd_count"] == 16
+    assert ssop_res["audit_findings"] == 0
+
+    # Missing required dimension surfaces actionable ToolError instead of silent generic error
+    with pytest.raises(mcp_server._ToolError, match="Missing required dimension 'span'"):
+        mcp_server.generate_package(
+            family="sop",
+            name="BAD_SOP",
+            density="N",
+            dimensions_mm={"pin_count": 16, "pitch": 0.635},
+        )
 
 
 def test_plugin_bundle_manifest_and_assets_valid() -> None:

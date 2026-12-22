@@ -117,6 +117,42 @@ def test_generate_package_from_variant_dispatch() -> None:
     _assert_audit_clean(pkg)
 
 
+def test_generate_package_from_variant_long_form_aliases() -> None:
+    """Long-form dimension aliases from AI callers normalize cleanly to canonical keys."""
+    var = PackageVariantSpec(
+        variant_name="",
+        package_name="SSOP16_IPC",
+        family="sop",
+        ipc_density="N",
+        dimensions_mm={
+            "body_length": 4.9,
+            "body_width": 3.9,
+            "lead_length": 0.65,
+            "lead_span": 6.0,
+            "lead_width": 0.25,
+            "pin_count": 16,
+            "pitch": 0.635,
+        },
+    )
+    pkg = generate_package_from_variant(var)
+    assert pkg.name == "SSOP16_IPC"
+    assert len(pkg.smds) == 16
+    _assert_audit_clean(pkg)
+
+
+def test_generate_package_from_variant_missing_dim_raises_actionable_error() -> None:
+    """Missing required dimensions raise a descriptive ValueError listing expected keys."""
+    var = PackageVariantSpec(
+        variant_name="",
+        package_name="BAD_SOP",
+        family="sop",
+        ipc_density="N",
+        dimensions_mm={"pin_count": 16, "pitch": 0.635},
+    )
+    with pytest.raises(ValueError, match="Missing required dimension 'span'"):
+        generate_package_from_variant(var)
+
+
 def test_svg_preview_renders_valid_xml_and_protects_eagle_files(tmp_path: Path) -> None:
     """render_package_svg and render_symbol_svg output parseable SVG XML."""
     qfn = generate_qfn("QFN16_EP", pin_count=16, pitch=0.50, body_w=3.0, ep_w=1.7, ep_l=1.7)
