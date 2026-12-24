@@ -29,6 +29,7 @@ JOB_SCHEMA_VERSION: str = "1.0"
 
 VALID_IPC_DENSITIES: frozenset[str] = frozenset({"M", "N", "L"})
 VALID_PIN_SIDES: frozenset[str] = frozenset({"left", "right", "top", "bottom", "auto"})
+BOM_ONLY_FAMILIES: frozenset[str] = frozenset({"bom-only", "bom_only", "none", "mechanical"})
 
 
 def _utc_now_iso() -> str:
@@ -142,10 +143,12 @@ class PackageVariantSpec:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "PackageVariantSpec":
+        family = str(data.get("family", "")).strip()
+        is_bom = family.lower() in BOM_ONLY_FAMILIES
         return cls(
-            variant_name=str(data["variant_name"]),
-            package_name=str(data["package_name"]),
-            family=str(data["family"]),
+            variant_name=str(data.get("variant_name", "") if is_bom else data["variant_name"]),
+            package_name=str(data.get("package_name", "") if is_bom else data["package_name"]),
+            family=family,
             mpn=str(data.get("mpn", "")),
             ipc_density=str(data.get("ipc_density", "N")),
             dimensions_mm={
@@ -167,9 +170,19 @@ class PartSpec:
     manufacturer: str = ""
     base_mpn: str = ""
     uservalue: bool = False
+    bom_only: bool = False
     datasheets: list[DatasheetSource] = field(default_factory=list)
     pins: list[PinSpec] = field(default_factory=list)
     variants: list[PackageVariantSpec] = field(default_factory=list)
+
+    @property
+    def is_bom_only(self) -> bool:
+        """Return True for package-less BOM-only mechanical/mating parts."""
+        if self.bom_only:
+            return True
+        return bool(self.variants) and all(
+            v.family.strip().lower() in BOM_ONLY_FAMILIES for v in self.variants
+        )
 
     def validate(self) -> list[str]:
         """Return a list of schema validation errors (empty if valid)."""
@@ -178,7 +191,7 @@ class PartSpec:
             errors.append("deviceset_name must be non-empty.")
         if not self.prefix.strip():
             errors.append("prefix must be non-empty.")
-        if not self.pins:
+        if not self.pins and not self.is_bom_only:
             errors.append("PartSpec must define at least one pin.")
 
         seen_gate_pins: set[tuple[str, str]] = set()
@@ -198,12 +211,13 @@ class PartSpec:
                 )
             seen_gate_pins.add(key)
 
-        if not self.variants:
+        if not self.variants and not self.is_bom_only:
             errors.append("PartSpec must define at least one package variant.")
 
         seen_variants: set[str] = set()
         for var in self.variants:
-            if not var.package_name.strip():
+            var_is_bom = var.family.strip().lower() in BOM_ONLY_FAMILIES
+            if not var.package_name.strip() and not var_is_bom:
                 errors.append(
                     f"Variant '{var.variant_name}' must specify package_name."
                 )
@@ -227,6 +241,7 @@ class PartSpec:
             "manufacturer": self.manufacturer,
             "base_mpn": self.base_mpn,
             "uservalue": self.uservalue,
+            "bom_only": self.bom_only,
             "datasheets": [d.to_dict() for d in self.datasheets],
             "pins": [p.to_dict() for p in self.pins],
             "variants": [v.to_dict() for v in self.variants],
@@ -234,6 +249,18 @@ class PartSpec:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "PartSpec":
+        pins: list[PinSpec] = [PinSpec.from_dict(p) for p in data.get("pins", [])]
+        # Also accept nested `gates: [{"name": "G$1", "pins": [...]}]` payloads.
+        for gate_obj in data.get("gates", []):
+            if not isinstance(gate_obj, dict):
+                continue
+            gate_name = str(gate_obj.get("name") or gate_obj.get("gate") or "G$1")
+            for p_raw in gate_obj.get("pins", []):
+                if not isinstance(p_raw, dict):
+                    continue
+                p_copy = dict(p_raw)
+                p_copy.setdefault("gate", gate_name)
+                pins.append(PinSpec.from_dict(p_copy))
         return cls(
             deviceset_name=str(data["deviceset_name"]),
             prefix=str(data.get("prefix", "U")),
@@ -241,10 +268,11 @@ class PartSpec:
             manufacturer=str(data.get("manufacturer", "")),
             base_mpn=str(data.get("base_mpn", "")),
             uservalue=bool(data.get("uservalue", False)),
+            bom_only=bool(data.get("bom_only", False)),
             datasheets=[
                 DatasheetSource.from_dict(d) for d in data.get("datasheets", [])
             ],
-            pins=[PinSpec.from_dict(p) for p in data.get("pins", [])],
+            pins=pins,
             variants=[
                 PackageVariantSpec.from_dict(v) for v in data.get("variants", [])
             ],

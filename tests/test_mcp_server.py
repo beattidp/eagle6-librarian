@@ -163,3 +163,67 @@ def test_plugin_bundle_manifest_and_assets_valid() -> None:
     assert (plugin_dir / "rules" / "AGENTS.md").is_file()
     assert (plugin_dir / "skills" / "eagle6-librarian" / "SKILL.md").is_file()
     assert (plugin_dir / "README.md").is_file()
+
+
+def test_generate_part_bom_only_and_nested_gates(tmp_path: Path) -> None:
+    """PartSpec supports bom-only package-less parts and nested gates payloads."""
+    # 1. Zero-pin bom-only variant
+    bom_res = mcp_server.generate_part(
+        part_spec={
+            "deviceset_name": "HEATSINK_TO220",
+            "prefix": "HS",
+            "description": "Clip-on heatsink for TO-220",
+            "manufacturer": "Aavid",
+            "base_mpn": "577102B00000G",
+            "variants": [
+                {"variant_name": "", "package_name": "", "family": "bom-only"}
+            ],
+        },
+        output_dir=str(tmp_path / "bom_out"),
+        overwrite=True,
+    )
+    assert bom_res["audit_passed"] is True
+    assert bom_res["audit_errors"] == 0
+    assert bom_res["packages"] == []
+    lbr_path = Path(bom_res["staged_lbr_path"])
+    assert lbr_path.is_file()
+    lbr_xml = lbr_path.read_text(encoding="utf-8")
+    assert 'name="BOM_ONLY" value="YES"' in lbr_xml
+    assert "BOM ONLY" in lbr_xml
+
+    # 2. bom_only=True with empty variants + empty pins
+    bom_empty_res = mcp_server.generate_part(
+        part_spec={
+            "deviceset_name": "MATING_HOUSING_4P",
+            "prefix": "J",
+            "bom_only": True,
+            "base_mpn": "1-640440-4",
+        },
+        output_dir=str(tmp_path / "bom_empty_out"),
+        overwrite=True,
+    )
+    assert bom_empty_res["audit_passed"] is True
+    assert bom_empty_res["audit_errors"] == 0
+    assert bom_empty_res["packages"] == []
+
+    # 3. Nested gates: [{"name": "...", "pins": [...]}] flattens cleanly
+    nested_res = mcp_server.generate_part(
+        part_spec={
+            "deviceset_name": "DUAL_BOM_TEST",
+            "prefix": "U",
+            "gates": [
+                {
+                    "name": "G$1",
+                    "pins": [
+                        {"name": "VCC", "number": "1", "direction": "pwr"},
+                        {"name": "GND", "number": "2", "direction": "pwr"},
+                    ],
+                }
+            ],
+            "variants": [{"family": "bom-only", "mpn": "TEST-1"}],
+        },
+        output_dir=str(tmp_path / "nested_out"),
+        overwrite=True,
+    )
+    assert nested_res["audit_passed"] is True
+    assert nested_res["audit_errors"] == 0

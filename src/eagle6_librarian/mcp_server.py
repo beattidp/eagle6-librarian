@@ -338,7 +338,13 @@ def generate_part(
     hand_solder: bool = False,
     overwrite: bool = False,
 ) -> dict[str, Any]:
-    """Synthesize a multi-gate symbol, IPC-7351B packages, and multi-variant deviceset directly from a PartSpec dict."""
+    """Synthesize a multi-gate symbol, IPC-7351B packages, and multi-variant deviceset directly from a PartSpec dict.
+
+    Accepts flat top-level ``pins`` or nested ``gates: [{"name": "G$1", "pins": [...]}]``.
+    For non-soldered / mechanical BOM-only parts (heat sinks, mating connectors, hardware),
+    set ``bom_only: true`` or use a variant with ``family: "bom-only"`` (empty ``pins`` and
+    empty ``package_name`` are allowed).
+    """
     try:
         spec = PartSpec.from_dict(part_spec)
         return materialize_part_spec(

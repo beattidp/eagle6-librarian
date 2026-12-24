@@ -27,9 +27,11 @@ from typing import Any, Sequence
 from eagle6_librarian.auditor import AuditConfig, LibraryAuditor
 from eagle6_librarian.ipc7351 import generate_package_from_variant
 from eagle6_librarian.jobs import (
+    BOM_ONLY_FAMILIES,
     JobArtifact,
     JobStatus,
     JobStore,
+    PackageVariantSpec,
     PartAuthoringJob,
     PartSpec,
     PinSpec,
@@ -269,26 +271,73 @@ def build_library_from_part_spec(
 
     multi_gate = len(gates_map) > 1
     gates: list[Gate] = []
-    for idx, (gate_name, gate_pins) in enumerate(gates_map.items()):
-        sym_name = f"{spec.deviceset_name}_{gate_name}" if multi_gate else spec.deviceset_name
+    if not gates_map:
+        # Zero-pin BOM-only mechanical / mating part symbol
         sym = build_symbol_for_gate(
-            sym_name, gate_pins, description=f"{spec.description} (Gate {gate_name})"
+            spec.deviceset_name, [], description=spec.description
         )
-        lib.symbols[sym.name] = sym
-        gates.append(
-            Gate(
-                name=gate_name,
-                symbol=sym.name,
-                x=round(idx * 25.4, 4),
-                y=0.0,
+        sym.texts.append(
+            Text(
+                value="BOM ONLY",
+                x=-3.81,
+                y=-0.635,
+                size=1.27,
+                layer=int(Layer.SYMBOLS),
             )
         )
+        lib.symbols[sym.name] = sym
+        gates.append(Gate(name="G$1", symbol=sym.name, x=0.0, y=0.0))
+    else:
+        for idx, (gate_name, gate_pins) in enumerate(gates_map.items()):
+            sym_name = f"{spec.deviceset_name}_{gate_name}" if multi_gate else spec.deviceset_name
+            sym = build_symbol_for_gate(
+                sym_name, gate_pins, description=f"{spec.description} (Gate {gate_name})"
+            )
+            lib.symbols[sym.name] = sym
+            gates.append(
+                Gate(
+                    name=gate_name,
+                    symbol=sym.name,
+                    x=round(idx * 25.4, 4),
+                    y=0.0,
+                )
+            )
 
     # 2. Synthesize every package variant and build device connects + technologies
     devices: list[Device] = []
     datasheet_url = spec.datasheets[0].url if spec.datasheets else ""
+    effective_variants = list(spec.variants)
+    if not effective_variants and spec.is_bom_only:
+        effective_variants.append(
+            PackageVariantSpec(
+                variant_name="",
+                package_name="",
+                family="bom-only",
+                mpn=spec.base_mpn,
+            )
+        )
 
-    for var in spec.variants:
+    for var in effective_variants:
+        if var.family.strip().lower() in BOM_ONLY_FAMILIES:
+            attrs: dict[str, Attribute] = {}
+            if spec.manufacturer.strip():
+                attrs["MFG"] = Attribute(name="MFG", value=spec.manufacturer.strip())
+            mpn_val = var.mpn.strip() or spec.base_mpn.strip()
+            if mpn_val:
+                attrs["MPN"] = Attribute(name="MPN", value=mpn_val)
+            attrs["BOM_ONLY"] = Attribute(name="BOM_ONLY", value="YES")
+            if datasheet_url:
+                attrs["DATASHEET"] = Attribute(name="DATASHEET", value=datasheet_url)
+            devices.append(
+                Device(
+                    name=var.variant_name,
+                    package=None,
+                    connects=[],
+                    technologies={"": Technology(name="", attributes=attrs)},
+                )
+            )
+            continue
+
         pkg = generate_package_from_variant(var, hand_solder=hand_solder)
         lib.packages[pkg.name] = pkg
         pkg_pads = pkg.pad_names()
